@@ -52,6 +52,8 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 /usr/lib/systemd/system/redborder-cep.service
 
 %changelog
+* Sun Dec 27 2026 Miguel Negrón <manegron@redborder.com> - 4.1.1-1
+- Read only live events: the backlog of Kafka gave false detections
 * Sun Dec 27 2026 Miguel Negrón <manegron@redborder.com> - 4.1.0-1
 - Built-in detection rules (rules_dir) and the Detections stream (rb_cep); read the topics of the namespaces
 * Sun Dec 27 2026 Miguel Negrón <manegron@redborder.com> - 4.0.0-1
