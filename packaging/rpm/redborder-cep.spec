@@ -52,6 +52,8 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 /usr/lib/systemd/system/redborder-cep.service
 
 %changelog
+* Sun Dec 27 2026 Miguel Negrón <manegron@redborder.com> - 4.3.0-1
+- Only one engine of the cluster reads the events, the others wait to take over
 * Sun Dec 27 2026 Miguel Negrón <manegron@redborder.com> - 4.2.1-1
 - Update kafka-clients to 3.9.2
 * Sun Dec 27 2026 Miguel Negrón <manegron@redborder.com> - 4.2.0-1
