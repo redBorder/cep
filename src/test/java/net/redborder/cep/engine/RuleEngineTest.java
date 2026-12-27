@@ -179,12 +179,13 @@ class RuleEngineTest {
     @Test
     void addsTheDetectionsDefinition() throws Exception {
         Path rules = Files.createDirectories(dir.resolve("rules.d"));
-        Files.writeString(rules.resolve("silent.siddhi"),
-                "from rb_vault_post[status == 'fail'] select 'fail' as detection, 'Failed login' as name, 'low' as severity, "
+        Files.writeString(rules.resolve("silent.siddhi"), "-- not rb_flow_post, only rb_vault_post\n/* rb_loc_post */\n"
+                + "from rb_vault_post[status == 'fail'] select 'fail' as detection, 'Failed login' as name, 'low' as severity, "
                 + "source as src, target as dst, sensor_name, sensor_uuid, namespace_uuid, '' as organization_uuid, "
                 + "1L as count, timestamp as first_ts, timestamp as last_ts, str:concat('from ', source) as message insert into Detections;");
         engine(dir.resolve("state.json")).loadBuiltinRules(rules, "rb_cep");
         assertEquals(Set.of("builtin:silent"), ids());
+        assertEquals(List.of("rb_vault_post"), engine.list().get(0).get("input"));
         engine.dispatch("rb_vault_post", vaultNs("10.0.0.9", "ns-a"));
         assertEquals(1, sink.events.size(), sink.events.toString());
         Map<String, Object> d = sink.events.get(0);

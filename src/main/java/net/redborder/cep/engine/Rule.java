@@ -138,15 +138,20 @@ public final class Rule {
         if (!ID.matcher(id).matches()) throw new RuleException("invalid built-in rule name " + name);
         if (plan.isBlank()) throw new RuleException("the built-in rule " + name + " is empty");
         if (plan.length() > MAX_PLAN_LENGTH) throw new RuleException("the built-in rule " + name + " is too long");
+        // The topics named in the plan, not in its comments
+        String code = COMMENTS.matcher(plan).replaceAll(" ");
         List<String> input = new ArrayList<>();
         for (String topic : streams.keySet()) {
-            if (Pattern.compile("\\b" + Pattern.quote(topic) + "\\b").matcher(plan).find()) input.add(topic);
+            if (Pattern.compile("\\b" + Pattern.quote(topic) + "\\b").matcher(code).find()) input.add(topic);
         }
         if (input.isEmpty()) throw new RuleException("the built-in rule " + name + " uses no topic of the config file");
         Map<String, String> output = new LinkedHashMap<>();
-        if (Pattern.compile("\\b" + DETECTIONS_STREAM + "\\b").matcher(plan).find()) output.put(DETECTIONS_STREAM, detectionsTopic);
+        if (Pattern.compile("\\b" + DETECTIONS_STREAM + "\\b").matcher(code).find()) output.put(DETECTIONS_STREAM, detectionsTopic);
         return new Rule(id, 0, input, output, Map.of(), plan, true);
     }
+
+    // The comments of SiddhiQL: -- to the end of the line, and /* to */
+    private static final Pattern COMMENTS = Pattern.compile("--[^\\n]*|/\\*.*?\\*/", Pattern.DOTALL);
 
     /** The output stream of the detections: the engine adds rule_id and timestamp to its events. */
     public static final String DETECTIONS_STREAM = "Detections";

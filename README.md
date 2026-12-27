@@ -37,6 +37,10 @@ managers with the same consumer group, each one only sees some partitions of eac
 
 - `input`: the topics of the rule. In the execution plan each topic is a stream with the same name
   and the attributes of the config file.
+  A topic is read with the topics of its namespaces: vortex sends the events of a namespace to
+  `<topic>_<namespace uuid>` and only the events without namespace to `<topic>`. Their events get
+  the `namespace_uuid` of the topic if they do not have it. Not `<topic>_discard`. The topic of a
+  new namespace is found within a minute.
 - `output`: output stream of the plan → topic.
 - `filters` (optional): `attribute == value` conditions for every input topic.
 - `version`: a rule only replaces a running one with the same id if its version is greater.
