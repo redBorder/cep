@@ -235,6 +235,26 @@ public class RuleEngine implements AutoCloseable {
         topicsListener.accept(topics());
     }
 
+    /**
+     * Checks that a rule compiles (its topics, its execution plan and its output streams) without
+     * starting it nor changing the running rules.
+     */
+    public void validate(Rule rule) throws RuleException {
+        if (rule.isBuiltin()) throw new RuleException("the built-in rules come from rules_dir");
+        new RunningRule(rule).runtime.shutdown();
+    }
+
+    /** The topics that the rules can read and their attributes: {topic: {attribute: type}}. */
+    public Map<String, Map<String, String>> streams() {
+        Map<String, Map<String, String>> result = new LinkedHashMap<>();
+        for (StreamConfig stream : streams.values()) {
+            Map<String, String> attributes = new LinkedHashMap<>();
+            stream.getAttributes().forEach((name, type) -> attributes.put(name, type.name().toLowerCase()));
+            result.put(stream.getTopic(), attributes);
+        }
+        return result;
+    }
+
     public List<Map<String, Object>> list() {
         List<Map<String, Object>> result = new ArrayList<>();
         for (RunningRule r : rules.values()) result.add(r.rule.toMap());

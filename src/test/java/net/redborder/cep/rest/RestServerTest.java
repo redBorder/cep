@@ -55,6 +55,31 @@ class RestServerTest {
     }
 
     @Test
+    void validateDoesNotAddTheRule() throws Exception {
+        String ok = "{\"input\":[\"rb_flow_post\"],\"output\":{\"Detections\":\"rb_cep\"},"
+                + "\"executionPlan\":\"from rb_flow_post select 'test' as detection, 'Test' as name, 'low' as severity, "
+                + "lan_ip as src, wan_ip as dst, '' as sensor_name, '' as sensor_uuid, '' as namespace_uuid, "
+                + "'' as organization_uuid, 1L as count, 0L as first_ts, 0L as last_ts, '' as message insert into Detections;\"}";
+        HttpResponse<String> valid = send("POST", "validate", ok);
+        assertEquals(200, valid.statusCode(), valid.body());
+        assertEquals(true, mapper.readValue(valid.body(), Map.class).get("valid"));
+        assertEquals(0, mapper.readValue(send("GET", "", null).body(), List.class).size());
+
+        HttpResponse<String> typo = send("POST", "validate", ok.replace("select 'test'", "selec 'test'"));
+        assertEquals(400, typo.statusCode());
+        assertTrue(mapper.readValue(typo.body(), Map.class).get("message").toString().startsWith("invalid siddhi rule"));
+
+        HttpResponse<String> topic = send("POST", "validate", ok.replace("[\"rb_flow_post\"]", "[\"rb_nothing\"]"));
+        assertEquals(400, topic.statusCode());
+    }
+
+    @Test
+    void streams() throws Exception {
+        Map<String, Map<String, String>> streams = mapper.readValue(send("GET", "streams", null).body(), Map.class);
+        assertEquals("string", streams.get("rb_flow_post").get("lan_ip"));
+    }
+
+    @Test
     void synchronizeListAndRemove() throws Exception {
         // What the webui sends (apply of correlation_engine_rules_controller)
         assertEquals(200, send("POST", "synchronize", "[" + rule("1", 10) + "," + rule("2", 10) + "]").statusCode());

@@ -80,6 +80,8 @@ namespace (rb_cep_post_<namespace uuid>).
 | `POST /v1/` | add a rule (or replace one with a greater version) |
 | `POST /v1/synchronize` | make the running rules the given list. If any rule is invalid nothing changes |
 | `DELETE /v1/{id}` | remove a rule |
+| `POST /v1/validate` | check that a rule compiles (topics, execution plan, output streams) without adding it; `id` is optional. 200 `{"valid": true}` or 400 with the error |
+| `GET /v1/streams` | the topics that the rules can read and their attributes: `{"rb_flow_post": {"lan_ip": "string", ...}}` |
 | `GET /v1/stats` | rules, topics and event counters |
 
 Errors answer `{"status": 400|404|500, "message": "..."}`.

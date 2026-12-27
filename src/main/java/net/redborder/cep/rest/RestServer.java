@@ -30,6 +30,8 @@ import java.util.function.Supplier;
  * POST   {base}v1/              add a rule (or replace it with a greater version)
  * POST   {base}v1/synchronize   make the running rules the given list
  * DELETE {base}v1/{id}          remove a rule
+ * POST   {base}v1/validate      check that a rule compiles, without adding it (the id is optional)
+ * GET    {base}v1/streams       the topics that the rules can read and their attributes
  * GET    {base}v1/stats         counters of the engine
  * </pre>
  *
@@ -94,6 +96,15 @@ public class RestServer implements AutoCloseable {
                 }
                 engine.synchronize(rules);
                 empty(ex);
+            } else if (rest.equals("validate") && method.equals("POST")) {
+                Object body = read(ex);
+                if (!(body instanceof Map)) throw new RuleException("couldn't parse json: a rule object was expected");
+                Map<String, Object> rule = new LinkedHashMap<>((Map<String, Object>) body);
+                rule.putIfAbsent("id", "validate");
+                engine.validate(Rule.fromMap(rule));
+                json(ex, 200, Map.of("valid", true));
+            } else if (rest.equals("streams") && method.equals("GET")) {
+                json(ex, 200, engine.streams());
             } else if (rest.equals("stats") && method.equals("GET")) {
                 json(ex, 200, stats.get());
             } else if (!rest.isEmpty() && !rest.contains("/") && method.equals("DELETE")) {
