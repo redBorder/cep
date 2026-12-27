@@ -1,57 +1,87 @@
 # redborder Complex Event Processor
 
-As [Wikipedia](https://en.wikipedia.org/wiki/Complex_event_processing) states, Complex event processing, or CEP, is
-event processing that combines data from multiple sources to infer events or patterns that suggest more complicated
-circumstances.
+redborder CEP runs correlation rules over the events of the Kafka topics of redborder and sends
+what they find to other topics. Its engine is [Siddhi](https://github.com/siddhi-io/siddhi) 5: the
+rules are Siddhi apps (SiddhiQL), so they can join streams, use windows and aggregations, and
+detect patterns, sequences and the absence of events.
 
-redborder CEP executes a set of rules which, as said, can infer events, patterns and sequences.
-The input of these rules are all the events from a set of kafka topics, and the result of these calculations are inserted on a new set of kafka topics.
+## How it works
 
-The rules are exposed with a REST API, so you can add, remove or list rules on the fly.
+- The config file (`/etc/redborder-cep/config.yml`, written by the cookbook rb-cep) lists the
+  topics that the rules can use and the attributes of their JSON events.
+- The rules come through a REST API. The webui sends its correlation engine rules there.
+- The service subscribes to the topics that the running rules use, and only to those. It reads
+  from the latest offsets with the consumer group `kafka_group_id`.
+- The events of the output streams of the rules go to the sinks: Kafka (the topic of the rule)
+  and syslog.
+- The running rules are saved in the state file and started again with the service.
 
-![schema2](https://cloud.githubusercontent.com/assets/474728/8697787/4542fdf2-2af8-11e5-9148-e989dbfa0429.jpg)
+The Kafka bridge is part of this service (kafka-clients 3.9). The Kafka connector of Siddhi
+(siddhi-io-kafka) still uses the 0.10 client.
+
+The state of the windows and patterns lives in each node. If the service runs on several
+managers with the same consumer group, each one only sees some partitions of each topic.
 
 ## Rules
 
-The unit of work on redborder CEP are called _rules_. The rules are written on JSON and accessed and modified via the REST API. They are a combination of execution plans from a library called Siddhi and some more data to help you map your kafka topics to Siddhi streams. You can find more information about Siddhi and execution plans below.
+```json
+{
+  "id": "12",
+  "version": 1798370000,
+  "input": ["rb_flow_post", "rb_event_post"],
+  "output": {"outputStream": "rb_cep"},
+  "filters": {"sensor_name": "sensor-1"},
+  "executionPlan": "from rb_flow_post#window.time(1 min) as T join rb_event_post#window.length(10) as I on T.lan_ip == I.src select T.lan_ip as ip, I.sig_id as sig insert into outputStream;"
+}
+```
 
-Take a look at the [rules wiki page](https://github.com/redBorder/cep/wiki/Rules) for information about how to write rules.
+- `input`: the topics of the rule. In the execution plan each topic is a stream with the same name
+  and the attributes of the config file.
+- `output`: output stream of the plan → topic.
+- `filters` (optional): `attribute == value` conditions for every input topic.
+- `version`: a rule only replaces a running one with the same id if its version is greater.
+
+The aggregator `stddev` of Siddhi 3 is accepted as `stdDev`.
 
 ## REST API
 
-The REST API lets you add, remove, list and synchronize rules on the fly. Find more information about it at the [REST API wiki page](https://github.com/redBorder/cep/wiki/Rest-API).
+| Method and path | |
+|---|---|
+| `GET /v1/` | the running rules |
+| `POST /v1/` | add a rule (or replace one with a greater version) |
+| `POST /v1/synchronize` | make the running rules the given list. If any rule is invalid nothing changes |
+| `DELETE /v1/{id}` | remove a rule |
+| `GET /v1/stats` | rules, topics and event counters |
 
-## Siddhi
+Errors answer `{"status": 400|404|500, "message": "..."}`.
 
-The engine of redborder CEP is called [Siddhi](https://github.com/wso2/siddhi). It's a Java library made by WSO2 that acts as a event processor engine. It lets you work with data streams and combine, analyze and join them in any way you want.
+## Config file
 
-For you to know how to write execution plans, which are the body of our rules, you must know the Siddhi Query Language, a simple SQL-like language that lets you work with data streams.
-Some features available are:
-* Aggregate functions like averages, sums, max, min, stddev and counts.
-* Filters and Query Projection using mathematical and logical expressions.
-* Default value to an attribute.
-* Inbuilt functions.
-* Renaming attributes.
-* Eval script allows Siddhi to process events using other programming languages (JavaScript, R and Scala) by defining functions by them.
-* And... virtually anything you want.
+```yaml
+rest_uri: http://10.0.0.1:8478/
+state_file: /var/lib/redborder-cep/state.json
+kafka_brokers: kafka.service:9092
+kafka_group_id: redborder-cep
+sinks:
+  - name: kafka
+  - name: syslog
+streams:
+  rb_flow_post:
+    attributes:
+      lan_ip: string
+      wan_l4_port: int
+      bytes: long
+```
 
-You can find the complete specification for the language on [WSO2's documentation site](https://docs.wso2.com/display/CEP410/SiddhiQL+Guide+3.0)
+The keys of older versions are accepted: the brokers in the properties of the kafka sink, and the
+sources (`zk_connect`), the parsers and the classes of the sinks, which are ignored.
 
-You can find more infomation about how redborder CEP works with Siddhi on the [siddhi wiki page](https://github.com/redBorder/cep/wiki/Siddhi).
+## Build
 
-## Config
-
-You will need a config file to specify the topics that will be read from kafka, the attributes that are part of the stream with its type, and a few other options like the zookeeper nodes, the kafka brokers and the REST URI that will be used to serve the REST API.
-
-Find more information about the config file on the [config file wiki page](https://github.com/redBorder/cep/wiki/Config-File)
-
-## Contributing
-
-1. [Fork it](https://github.com/redborder/cep/fork)
-2. Create your feature branch: `git checkout -b my-new-feature`
-3. Commit your changes: `git commit -m 'Add some feature'`
-4. Push to the branch: `git push origin my-new-feature`
-5. Create a new Pull Request
+```
+mvn package    # target/cep-<version>-selfcontained.jar, Java 17
+make rpm
+```
 
 ## License
 

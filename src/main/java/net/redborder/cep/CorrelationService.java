@@ -1,51 +1,56 @@
 package net.redborder.cep;
 
-import net.redborder.cep.rest.RestManager;
-import net.redborder.cep.sinks.SinksManager;
-import net.redborder.cep.siddhi.SiddhiHandler;
-import net.redborder.cep.sources.SourcesManager;
-import net.redborder.cep.sources.parsers.ParsersManager;
-import net.redborder.cep.util.ConfigData;
+import net.redborder.cep.config.Config;
+import net.redborder.cep.engine.RuleEngine;
+import net.redborder.cep.kafka.KafkaSource;
+import net.redborder.cep.rest.RestServer;
+import net.redborder.cep.sinks.Sinks;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
+import java.nio.file.Path;
+import java.util.Map;
+
+/** redborder CEP: Siddhi rules over the Kafka topics, managed with a REST API. */
 public class CorrelationService {
-    public static final String DEFAULT_CONFIG_FILE = "./conf/config.yml";
+    private static final Logger log = LogManager.getLogger(CorrelationService.class);
+    public static final String DEFAULT_CONFIG_FILE = "/etc/redborder-cep/config.yml";
+    private static volatile boolean stopping = false;
 
-    public static void main(String[] args) {
-        // First, initialize the config file
-        if (args.length >= 1) ConfigData.setConfigFile(args[0]);
-        else ConfigData.setConfigFile(DEFAULT_CONFIG_FILE);
+    public static void main(String[] args) throws Exception {
+        Path configFile = Path.of(args.length >= 1 ? args[0] : DEFAULT_CONFIG_FILE);
+        Config config = Config.load(configFile);
+        log.info("Starting redborder-cep: {} streams, sinks {}, brokers {}", config.getStreams().size(),
+                config.getSinks(), config.getKafkaBrokers());
 
-        // The KafkaSink wraps the kafka producer in order to be used by siddhi handler
-        final SinksManager sinksManager = new SinksManager();
+        Sinks sinks = Sinks.fromNames(config.getSinks(), config.getKafkaBrokers());
+        RuleEngine engine = new RuleEngine(config.getStreams(), sinks, config.getStateFile());
+        KafkaSource source = new KafkaSource(config.getKafkaBrokers(), config.getKafkaGroupId(), engine);
+        engine.restore();
+        engine.setTopicsListener(source::setTopics);
+        source.start();
 
-        // Siddhi is in charge of processing the events coming from kafka, interpreting
-        // the queries that comes from the REST API and correlating the events
-        final SiddhiHandler siddhiHandler = new SiddhiHandler(sinksManager);
-
-        // This will add the rules that are present on the state file
-        siddhiHandler.restore();
-
-        // ParserManager prepare all parsers and create relations between parsers and sources.
-        ParsersManager parsersManager = new ParsersManager();
-
-        // SourcesManager coordinates the sources that consumes events from streams
-        // The messages read from streams are sent to siddhi handler
-        final SourcesManager sourcesManager = new SourcesManager(parsersManager, siddhiHandler);
-
-        // RestManager starts the REST API and redirects the queries
-        // that users add with it to SiddhiHandler.
-        String restUri = ConfigData.getRESTURI();
-        RestManager.startServer(restUri, siddhiHandler);
-
-        // Add a hook to execute when the user wants to exit
-        Runtime.getRuntime().addShutdownHook(new Thread() {
-            @Override
-            public void run() {
-                siddhiHandler.stop();
-                sourcesManager.shutdown();
-                sinksManager.shutdown();
-                RestManager.stopServer();
-            }
+        RestServer rest = new RestServer(config.getRestUri(), engine, () -> {
+            Map<String, Object> stats = engine.stats();
+            stats.put("invalid_events", source.getInvalidEvents());
+            return stats;
         });
+        rest.start();
+
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            stopping = true;
+            log.info("Stopping redborder-cep");
+            rest.close();
+            source.close();
+            engine.close();
+            sinks.close();
+        }, "shutdown"));
+
+        // Ends (and systemd restarts the service) if the Kafka source stops
+        source.join();
+        if (!stopping) {
+            log.error("The Kafka source is not running, exiting");
+            System.exit(1);
+        }
     }
 }
