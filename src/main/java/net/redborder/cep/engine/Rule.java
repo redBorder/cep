@@ -192,13 +192,58 @@ public final class Rule {
      * queries go at the end.
      */
     public String siddhiApp(Map<String, StreamConfig> streams) throws RuleException {
+        return build(streams).app;
+    }
+
+    private static final Pattern LINE = Pattern.compile("(Line: ?)(\\d+)");
+
+    /**
+     * The message of an error of Siddhi with the lines of the execution plan of the rule: Siddhi
+     * counts the lines of the whole app, that has the definitions of the topics before the plan.
+     */
+    public String planMessage(String message, Map<String, StreamConfig> streams) {
+        if (message == null) return null;
+        int offset;
+        try {
+            offset = build(streams).planOffset;
+        } catch (RuleException e) {
+            return message;
+        }
+        Matcher m = LINE.matcher(message);
+        StringBuilder sb = new StringBuilder();
+        while (m.find()) {
+            int line = Integer.parseInt(m.group(2)) - offset;
+            m.appendReplacement(sb, Matcher.quoteReplacement(line >= 1 ? m.group(1) + line : m.group()));
+        }
+        m.appendTail(sb);
+        return sb.toString();
+    }
+
+    private static final class App {
+        final String app;
+        final int planOffset;
+        App(String app, int planOffset) { this.app = app; this.planOffset = planOffset; }
+    }
+
+    private static int lines(CharSequence s) {
+        int n = 0;
+        for (int i = 0; i < s.length(); i++) if (s.charAt(i) == '\n') n++;
+        return n;
+    }
+
+    private App build(Map<String, StreamConfig> streams) throws RuleException {
         String plan = STDDEV.matcher(executionPlan).replaceAll("stdDev(");
         String annotations = "";
+        // Lines of the plan before its first statement (annotations, blank lines)
+        int dropped = 0;
         Matcher m = APP_ANNOTATIONS.matcher(plan);
         if (m.find()) {
             annotations = m.group().trim() + "\n";
+            dropped += lines(plan.substring(0, m.end()));
             plan = plan.substring(m.end());
         }
+        String stripped = plan.stripLeading();
+        dropped += lines(plan.substring(0, plan.length() - stripped.length()));
 
         StringBuilder app = new StringBuilder(annotations);
         if (!APP_NAME.matcher(annotations).find()) {
@@ -228,10 +273,11 @@ public final class Rule {
         if (output.containsKey(DETECTIONS_STREAM) && !DEFINES_DETECTIONS.matcher(plan).find()) {
             app.append(DETECTIONS_DEFINITION).append('\n');
         }
+        int offset = lines(app) - dropped;
         app.append(plan.trim());
         if (!plan.trim().endsWith(";")) app.append(';');
         app.append('\n').append(queries);
-        return app.toString();
+        return new App(app.toString(), offset);
     }
 
     public String getId() { return id; }

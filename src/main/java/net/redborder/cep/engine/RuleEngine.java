@@ -65,7 +65,7 @@ public class RuleEngine implements AutoCloseable {
             try {
                 this.runtime = siddhiManager.createSiddhiAppRuntime(app);
             } catch (RuntimeException e) {
-                throw new RuleException("invalid siddhi rule " + rule.getId() + ": " + rootMessage(e), e);
+                throw new RuleException("invalid siddhi rule " + rule.getId() + ": " + rule.planMessage(rootMessage(e), streams), e);
             }
             try {
                 for (Map.Entry<String, String> out : rule.getOutput().entrySet()) {
@@ -105,7 +105,7 @@ public class RuleEngine implements AutoCloseable {
             } catch (RuleException | RuntimeException e) {
                 runtime.shutdown();
                 if (e instanceof RuleException) throw (RuleException) e;
-                throw new RuleException("invalid siddhi rule " + rule.getId() + ": " + rootMessage(e), e);
+                throw new RuleException("invalid siddhi rule " + rule.getId() + ": " + rule.planMessage(rootMessage(e), streams), e);
             }
         }
 
@@ -237,6 +237,26 @@ public class RuleEngine implements AutoCloseable {
         for (RunningRule r : old) r.stop();
         if (persist) save();
         topicsListener.accept(topics());
+    }
+
+    /**
+     * Checks that a rule compiles (its topics, its execution plan and its output streams) without
+     * starting it nor changing the running rules.
+     */
+    public void validate(Rule rule) throws RuleException {
+        if (rule.isBuiltin()) throw new RuleException("the built-in rules come from rules_dir");
+        new RunningRule(rule).runtime.shutdown();
+    }
+
+    /** The topics that the rules can read and their attributes: {topic: {attribute: type}}. */
+    public Map<String, Map<String, String>> streams() {
+        Map<String, Map<String, String>> result = new LinkedHashMap<>();
+        for (StreamConfig stream : streams.values()) {
+            Map<String, String> attributes = new LinkedHashMap<>();
+            stream.getAttributes().forEach((name, type) -> attributes.put(name, type.name().toLowerCase()));
+            result.put(stream.getTopic(), attributes);
+        }
+        return result;
     }
 
     public List<Map<String, Object>> list() {
