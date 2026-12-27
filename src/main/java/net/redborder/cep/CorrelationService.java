@@ -17,6 +17,7 @@ public class CorrelationService {
     private static final Logger log = LogManager.getLogger(CorrelationService.class);
     public static final String DEFAULT_CONFIG_FILE = "/etc/redborder-cep/config.yml";
     private static volatile boolean stopping = false;
+    private static final long STARTED_AT = System.currentTimeMillis() / 1000;
 
     public static void main(String[] args) throws Exception {
         Path configFile = Path.of(args.length >= 1 ? args[0] : DEFAULT_CONFIG_FILE);
@@ -39,6 +40,13 @@ public class CorrelationService {
             Map<String, Object> stats = engine.stats();
             stats.put("invalid_events", source.getInvalidEvents());
             stats.put("active", source.isActive());
+            stats.put("lag", source.getLag());
+            String version = CorrelationService.class.getPackage().getImplementationVersion();
+            stats.put("version", version == null ? "dev" : version);
+            stats.put("started_at", STARTED_AT);
+            Runtime runtime = Runtime.getRuntime();
+            stats.put("heap_used_mb", (runtime.totalMemory() - runtime.freeMemory()) / (1024 * 1024));
+            stats.put("heap_max_mb", runtime.maxMemory() / (1024 * 1024));
             return stats;
         });
         rest.start();

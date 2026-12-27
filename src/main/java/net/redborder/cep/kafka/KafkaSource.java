@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -51,6 +52,9 @@ public class KafkaSource implements AutoCloseable {
     private final Map<TopicPartition, Long> positions = new HashMap<>();
     private final Thread thread;
     private volatile boolean running = true;
+    /** Events left to read per topic (without the namespace), every 10 s while reading. */
+    private volatile Map<String, Long> lag = Map.of();
+    private long lagCheckedAt = 0;
 
     public KafkaSource(String brokers, String groupId, RuleEngine engine) {
         this.engine = engine;
@@ -114,9 +118,11 @@ public class KafkaSource implements AutoCloseable {
                     }
                     topics = null;
                     if (subscribed.isEmpty()) {
+                        lag = Map.of();
                         sleep();
                         continue;
                     }
+                    updateLag();
                     for (ConsumerRecord<String, String> record : consumer.poll(Duration.ofMillis(500))) {
                         Map<String, Object> event;
                         try {
@@ -175,6 +181,40 @@ public class KafkaSource implements AutoCloseable {
             positions.clear();
         }
     };
+
+    /**
+     * The lag of the engine: the end of each partition it reads minus its position. The group
+     * commits no offsets (see the class), so the lag of the group in Kafka does not say this.
+     */
+    private void updateLag() {
+        long now = System.currentTimeMillis();
+        if (now - lagCheckedAt < 10000) return;
+        lagCheckedAt = now;
+        Set<TopicPartition> assigned = consumer.assignment();
+        if (assigned.isEmpty()) {
+            lag = Map.of();
+            return;
+        }
+        try {
+            Map<TopicPartition, Long> ends = consumer.endOffsets(assigned, Duration.ofSeconds(2));
+            Map<String, Long> result = new TreeMap<>();
+            for (TopicPartition p : assigned) {
+                Long end = ends.get(p);
+                if (end == null) continue;
+                long left = Math.max(0, end - consumer.position(p, Duration.ofSeconds(2)));
+                result.merge(NamespaceTopics.split(p.topic()).getKey(), left, Long::sum);
+            }
+            lag = result;
+        } catch (WakeupException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            log.debug("Cannot get the lag: {}", e.getMessage());
+        }
+    }
+
+    public Map<String, Long> getLag() {
+        return lag;
+    }
 
     private void sleep() {
         try {
