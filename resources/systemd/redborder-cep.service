@@ -10,7 +10,9 @@ Group=redborder-cep
 WorkingDirectory=/usr/lib/redborder-cep
 # /var/lib/redborder-cep (state.json of the rules) and /var/log/redborder-cep, owned by redborder-cep
 StateDirectory=redborder-cep
+StateDirectoryMode=0750
 LogsDirectory=redborder-cep
+LogsDirectoryMode=0755
 Environment="JAVA_OPTS=-Xms256m -Xmx1g"
 # JAVA_OPTS of the cookbook (the heap for the memory of the service)
 EnvironmentFile=-/etc/sysconfig/redborder-cep

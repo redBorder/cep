@@ -4,6 +4,7 @@ import net.redborder.cep.config.Config;
 import net.redborder.cep.config.StreamConfig;
 
 import java.util.*;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -24,6 +25,9 @@ public final class Rule {
     private static final Pattern ID = Pattern.compile("[A-Za-z0-9_.:-]{1,128}");
     private static final Pattern TOPIC = Pattern.compile("[A-Za-z0-9._-]{1,249}");
     private static final Pattern APP_NAME = Pattern.compile("@app\\s*:\\s*name", Pattern.CASE_INSENSITIVE);
+    // The annotations of the app at the start of a plan: they must be the first thing of the app
+    private static final Pattern APP_ANNOTATIONS = Pattern.compile(
+            "\\A(\\s*@app\\s*:\\s*\\w+\\s*\\((?:[^()'\"]|'[^']*'|\"[^\"]*\")*\\))+", Pattern.CASE_INSENSITIVE);
     // Siddhi 3 called the standard deviation aggregator stddev, Siddhi 5 stdDev
     private static final Pattern STDDEV = Pattern.compile("\\bstddev\\s*\\(");
     static final int MAX_PLAN_LENGTH = 65536;
@@ -130,22 +134,32 @@ public final class Rule {
     }
 
     /**
-     * The full Siddhi app of the rule: the definitions of its input topics, their filters and the
-     * execution plan.
+     * The full Siddhi app of the rule: the definitions of its input topics, the execution plan and
+     * the queries that send the events of each topic (through the filters) to its stream. SiddhiQL
+     * wants every definition before the queries: the definitions of the plan follow ours, and our
+     * queries go at the end.
      */
     public String siddhiApp(Map<String, StreamConfig> streams) throws RuleException {
-        StringBuilder app = new StringBuilder();
-        if (!APP_NAME.matcher(executionPlan).find()) {
+        String plan = STDDEV.matcher(executionPlan).replaceAll("stdDev(");
+        String annotations = "";
+        Matcher m = APP_ANNOTATIONS.matcher(plan);
+        if (m.find()) {
+            annotations = m.group().trim() + "\n";
+            plan = plan.substring(m.end());
+        }
+
+        StringBuilder app = new StringBuilder(annotations);
+        if (!APP_NAME.matcher(annotations).find()) {
             app.append("@app:name('cep_rule_").append(id.replaceAll("[^A-Za-z0-9_]", "_")).append("')\n");
         }
+        StringBuilder queries = new StringBuilder();
         for (String topic : input) {
             StreamConfig stream = streams.get(topic);
             if (stream == null) throw new RuleException("no stream definition found for topic " + topic + " on rule " + id);
             app.append("define stream ").append(rawStream(topic)).append(" (").append(stream.attributeList()).append(");\n");
-        }
-        for (String topic : input) {
-            StreamConfig stream = streams.get(topic);
-            app.append("from ").append(rawStream(topic));
+            app.append("define stream ").append(topic).append(" (").append(stream.attributeList()).append(");\n");
+
+            queries.append("from ").append(rawStream(topic));
             if (!filters.isEmpty()) {
                 StringJoiner conditions = new StringJoiner(" and ", "[", "]");
                 for (Map.Entry<String, String> f : filters.entrySet()) {
@@ -154,12 +168,14 @@ public final class Rule {
                     }
                     conditions.add(f.getKey() + " == '" + f.getValue() + "'");
                 }
-                app.append(conditions);
+                queries.append(conditions);
             }
-            app.append(" select ").append(String.join(", ", stream.getAttributes().keySet()))
-               .append(" insert into ").append(topic).append(";\n");
+            queries.append(" select ").append(String.join(", ", stream.getAttributes().keySet()))
+                   .append(" insert into ").append(topic).append(";\n");
         }
-        app.append(STDDEV.matcher(executionPlan).replaceAll("stdDev("));
+        app.append(plan.trim());
+        if (!plan.trim().endsWith(";")) app.append(';');
+        app.append('\n').append(queries);
         return app.toString();
     }
 

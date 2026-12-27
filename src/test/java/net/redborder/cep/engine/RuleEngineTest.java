@@ -113,6 +113,27 @@ class RuleEngineTest {
     }
 
     @Test
+    void runsRulesWithTheirOwnDefinitions() throws Exception {
+        // A detection rule: its output stream is defined, and an inner stream joins two queries
+        String plan = "@app:name('scan')\n"
+                + "define stream Detections (detection string, src string, dst string, ports long);\n"
+                + "from rb_flow_post#window.time(1 min) select lan_ip as src, wan_ip as dst, distinctCount(wan_l4_port) as ports "
+                + "group by lan_ip, wan_ip having ports >= 3 output first every 10 min insert into PortScan;\n"
+                + "from every s=PortScan -> e=rb_event_post[src == s.src and dst == s.dst] within 10 min "
+                + "select 'scan_then_attack' as detection, e.src as src, e.dst as dst, s.ports as ports insert into Detections;";
+        Map<String, Object> m = RuleTest.rule("scan", 1, List.of("rb_flow_post", "rb_event_post"), plan);
+        m.put("output", Map.of("Detections", "rb_cep"));
+        engine(null).add(Rule.fromMap(m));
+        for (int port = 1; port <= 5; port++) engine.dispatch("rb_flow_post", flow("10.6.6.6", "10.1.1.1", port, "f1"));
+        engine.dispatch("rb_event_post", ips("10.9.9.9", "10.1.1.1", 1));
+        engine.dispatch("rb_event_post", ips("10.6.6.6", "10.1.1.1", 2));
+        assertEquals(1, sink.events.size(), sink.events.toString());
+        assertEquals("scan_then_attack", sink.events.get(0).get("detection"));
+        assertEquals(3L, sink.events.get(0).get("ports"));
+        assertEquals("rb_cep", sink.topics.get(0));
+    }
+
+    @Test
     void runsAbsentPatternRules() throws Exception {
         String plan = "partition with (sensor_name of rb_monitor) begin "
                 + "from every e1=rb_monitor -> not rb_monitor for 1 sec select e1.sensor_name as sensor insert into outputStream; end;";

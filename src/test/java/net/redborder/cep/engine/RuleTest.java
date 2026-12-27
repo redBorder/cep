@@ -67,9 +67,20 @@ class RuleTest {
         assertTrue(app.startsWith("@app:name('cep_rule_7')"), app);
         assertTrue(app.contains("define stream raw_rb_flow_post (lan_ip string, wan_ip string, wan_l4_port int, bytes long, sensor_name string, timestamp long);"), app);
         assertTrue(app.contains("from raw_rb_event_post[sensor_name == 'ips-1'] select src, dst"), app);
-        assertTrue(app.contains("insert into rb_flow_post;"), app);
+        assertTrue(app.contains("define stream rb_flow_post (lan_ip string"), app);
+        assertTrue(app.trim().endsWith("insert into rb_event_post;"), app);
         // The aggregator of Siddhi 3
         assertTrue(app.contains("stdDev(bytes)"), app);
+    }
+
+    @Test
+    void theAnnotationsOfThePlanGoFirst() throws Exception {
+        String app = Rule.fromMap(rule("8", 1, List.of("rb_flow_post"),
+                "@app:name('mine') @app:description(\"a (rule)\")\ndefine stream Out (ip string);\n"
+                + "from rb_flow_post select lan_ip as ip insert into Out;")).siddhiApp(TestStreams.streams());
+        assertTrue(app.startsWith("@app:name('mine') @app:description(\"a (rule)\")\ndefine stream raw_rb_flow_post"), app);
+        assertFalse(app.contains("cep_rule_8"), app);
+        assertTrue(app.indexOf("define stream Out") < app.indexOf("from raw_rb_flow_post"), app);
     }
 
     @Test
