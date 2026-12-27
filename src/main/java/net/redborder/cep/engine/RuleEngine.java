@@ -65,7 +65,7 @@ public class RuleEngine implements AutoCloseable {
             try {
                 this.runtime = siddhiManager.createSiddhiAppRuntime(app);
             } catch (RuntimeException e) {
-                throw new RuleException("invalid siddhi rule " + rule.getId() + ": " + rootMessage(e), e);
+                throw new RuleException("invalid siddhi rule " + rule.getId() + ": " + rule.planMessage(rootMessage(e), streams), e);
             }
             try {
                 for (Map.Entry<String, String> out : rule.getOutput().entrySet()) {
@@ -105,7 +105,7 @@ public class RuleEngine implements AutoCloseable {
             } catch (RuleException | RuntimeException e) {
                 runtime.shutdown();
                 if (e instanceof RuleException) throw (RuleException) e;
-                throw new RuleException("invalid siddhi rule " + rule.getId() + ": " + rootMessage(e), e);
+                throw new RuleException("invalid siddhi rule " + rule.getId() + ": " + rule.planMessage(rootMessage(e), streams), e);
             }
         }
 

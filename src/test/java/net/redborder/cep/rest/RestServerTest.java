@@ -67,7 +67,12 @@ class RestServerTest {
 
         HttpResponse<String> typo = send("POST", "validate", ok.replace("select 'test'", "selec 'test'"));
         assertEquals(400, typo.statusCode());
-        assertTrue(mapper.readValue(typo.body(), Map.class).get("message").toString().startsWith("invalid siddhi rule"));
+        String message = mapper.readValue(typo.body(), Map.class).get("message").toString();
+        assertTrue(message.startsWith("invalid siddhi rule"), message);
+        // The line of the execution plan, not the one of the whole app
+        assertTrue(message.contains("Line: 1."), message);
+        HttpResponse<String> second = send("POST", "validate", ok.replace("from rb_flow_post select", "-- a comment\\nfrom rb_flow_post selec"));
+        assertTrue(mapper.readValue(second.body(), Map.class).get("message").toString().contains("Line: 2."), second.body());
 
         HttpResponse<String> topic = send("POST", "validate", ok.replace("[\"rb_flow_post\"]", "[\"rb_nothing\"]"));
         assertEquals(400, topic.statusCode());
