@@ -35,6 +35,12 @@ engine. So only one engine of the cluster reads the events:
   one, that reads from the end of the topics. The windows start empty there.
 - `GET /v1/stats` says `"active": true` in the active engine.
 
+`GET /v1/stats` also gives what the monitor page of the webui shows: `version`, `started_at`
+(epoch seconds), `heap_used_mb` and `heap_max_mb`, `lag` (events left to read per topic in the
+active engine: the group commits no offsets, so its lag in Kafka means nothing), `last_out` (when
+each rule gave its last event) and `load_errors` (the rules that could not start: built-in ones,
+and the ones of the state file until the webui sends the rules again).
+
 ## Rules
 
 ```json

@@ -45,6 +45,10 @@ public class RuleEngine implements AutoCloseable {
 
     private final Map<String, AtomicLong> eventsIn = new ConcurrentHashMap<>();
     private final Map<String, AtomicLong> eventsOut = new ConcurrentHashMap<>();
+    /** When each rule gave its last event (epoch seconds). */
+    private final Map<String, AtomicLong> lastOut = new ConcurrentHashMap<>();
+    /** The rules that could not start (built-in or of the state file): id or file, and the error. */
+    private final Map<String, String> loadErrors = new ConcurrentHashMap<>();
     private final AtomicLong sendErrors = new AtomicLong();
 
     public RuleEngine(Map<String, StreamConfig> streams, Sink sink, Path stateFile) {
@@ -94,6 +98,7 @@ public class RuleEngine implements AutoCloseable {
                                     if (message.get("timestamp") == null) message.put("timestamp", event.getTimestamp() / 1000);
                                 }
                                 eventsOut.computeIfAbsent(ruleId, k -> new AtomicLong()).incrementAndGet();
+                                lastOut.computeIfAbsent(ruleId, k -> new AtomicLong()).set(System.currentTimeMillis() / 1000);
                                 sink.send(ruleId, stream, topic, message);
                             }
                         }
@@ -225,6 +230,8 @@ public class RuleEngine implements AutoCloseable {
             }
             swap(next, old);
             log.info("Rules synchronized: {} running, {} started, {} stopped", next.size(), started.size(), old.size());
+            // The full list replaced the rules of the state file: their start errors are gone
+            loadErrors.keySet().removeIf(k -> !k.startsWith("builtin:"));
         }
     }
 
@@ -288,6 +295,7 @@ public class RuleEngine implements AutoCloseable {
                 loaded++;
             } catch (IOException | RuleException e) {
                 log.error("Could not load the built-in rule {}: {}", f, e.getMessage());
+                loadErrors.put("builtin:" + name, String.valueOf(e.getMessage()));
             }
         }
         log.info("Loaded {} of {} built-in rules from {}", loaded, files.size(), dir);
@@ -313,6 +321,8 @@ public class RuleEngine implements AutoCloseable {
         result.put("events_in", counters(eventsIn));
         result.put("events_out", counters(eventsOut));
         result.put("send_errors", sendErrors.get());
+        result.put("last_out", counters(lastOut));
+        result.put("load_errors", new TreeMap<>(loadErrors));
         return result;
     }
 
@@ -358,6 +368,8 @@ public class RuleEngine implements AutoCloseable {
                 restored++;
             } catch (RuleException e) {
                 log.error("Could not restore a rule of the state file: {}", e.getMessage());
+                Object id = entry instanceof Map ? ((Map<String, Object>) entry).get("id") : null;
+                loadErrors.put(String.valueOf(id), String.valueOf(e.getMessage()));
             }
         }
         log.info("Restored {} of {} rules from {}", restored, entries.size(), stateFile);
