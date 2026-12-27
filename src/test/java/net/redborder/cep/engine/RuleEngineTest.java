@@ -302,6 +302,24 @@ class RuleEngineTest {
     }
 
     @Test
+    void theBuiltinRulesKeepTheState() throws Exception {
+        // The service loads the built-in rules and then restores the state
+        Path state = dir.resolve("state.json");
+        Path rules = Files.createDirectories(dir.resolve("rules.d"));
+        Files.writeString(rules.resolve("flows.siddhi"), DETECTIONS
+                + "from rb_flow_post select 'flows' as detection, 'low' as severity, lan_ip as src, '' as namespace_uuid, 1L as count insert into Detections;");
+        engine(state).synchronize(List.of(rule("1", 3, List.of("rb_flow_post"), "from rb_flow_post select lan_ip insert into outputStream;")));
+        engine.close();
+
+        engine(state).loadBuiltinRules(rules, "rb_cep");
+        engine.restore();
+        assertEquals(Set.of("builtin:flows", "1"), ids());
+        engine.close();
+        engine(state).restore();
+        assertEquals(Set.of("1"), ids());
+    }
+
+    @Test
     void countsTheEvents() throws Exception {
         engine(null).add(rule("1", 1, List.of("rb_flow_post"), "from rb_flow_post select lan_ip insert into outputStream;"));
         engine.dispatch("rb_flow_post", flow("10.0.0.1", "1.1.1.1", 1, "f1"));

@@ -154,11 +154,11 @@ public class RuleEngine implements AutoCloseable {
     public void add(Rule rule) throws RuleException {
         if (rule.isBuiltin()) throw new RuleException("the built-in rules come from rules_dir");
         synchronized (this) {
-            addRunning(rule);
+            addRunning(rule, true);
         }
     }
 
-    private void addRunning(Rule rule) throws RuleException {
+    private void addRunning(Rule rule, boolean persist) throws RuleException {
         synchronized (this) {
             RunningRule present = rules.get(rule.getId());
             if (present != null && present.rule.getVersion() >= rule.getVersion()) {
@@ -168,7 +168,7 @@ public class RuleEngine implements AutoCloseable {
             running.start();
             Map<String, RunningRule> next = new LinkedHashMap<>(rules);
             next.put(rule.getId(), running);
-            swap(next, present == null ? List.of() : List.of(present));
+            swap(next, present == null ? List.of() : List.of(present), persist);
             log.info("Rule {} (version {}) added", rule.getId(), rule.getVersion());
         }
     }
@@ -229,9 +229,13 @@ public class RuleEngine implements AutoCloseable {
     }
 
     private void swap(Map<String, RunningRule> next, List<RunningRule> old) {
+        swap(next, old, true);
+    }
+
+    private void swap(Map<String, RunningRule> next, List<RunningRule> old, boolean persist) {
         rules = Collections.unmodifiableMap(next);
         for (RunningRule r : old) r.stop();
-        save();
+        if (persist) save();
         topicsListener.accept(topics());
     }
 
@@ -258,7 +262,9 @@ public class RuleEngine implements AutoCloseable {
         for (Path f : files) {
             String name = f.getFileName().toString().replaceAll("\\.siddhi$", "");
             try {
-                addRunning(Rule.builtin(name, Files.readString(f), streams, detectionsTopic));
+                // The built-in rules are not in the state file: they must not write it either, the
+                // service loads them before it restores the state
+                addRunning(Rule.builtin(name, Files.readString(f), streams, detectionsTopic), false);
                 loaded++;
             } catch (IOException | RuleException e) {
                 log.error("Could not load the built-in rule {}: {}", f, e.getMessage());
