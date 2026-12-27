@@ -42,6 +42,12 @@
             <artifactId>siddhi-query-compiler</artifactId>
             <version>${siddhi.version}</version>
         </dependency>
+        <!-- str:split, str:concat, str:contains... for the rules -->
+        <dependency>
+            <groupId>io.siddhi.extension.execution.string</groupId>
+            <artifactId>siddhi-execution-string</artifactId>
+            <version>5.0.12</version>
+        </dependency>
         <!-- Our own bridge to Kafka: siddhi-io-kafka still uses the 0.10 client -->
         <dependency>
             <groupId>org.apache.kafka</groupId>
@@ -121,6 +127,10 @@
                                     </manifestEntries>
                                 </transformer>
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+                                <!-- Siddhi finds its extensions (str:*) by this index: one per jar, they must be merged -->
+                                <transformer implementation="org.apache.maven.plugins.shade.resource.AppendingTransformer">
+                                    <resource>META-INF/annotations/io.siddhi.annotation.Extension</resource>
+                                </transformer>
                                 <transformer implementation="org.apache.logging.log4j.maven.plugins.shade.transformer.Log4j2PluginCacheFileTransformer"/>
                             </transformers>
                             <filters>

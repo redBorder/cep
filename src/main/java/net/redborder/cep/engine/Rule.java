@@ -38,9 +38,19 @@ public final class Rule {
     private final Map<String, String> output;
     private final Map<String, String> filters;
     private final String executionPlan;
+    private final boolean builtin;
+
+    /** The prefix of the ids of the built-in rules (the files of rules_dir). */
+    public static final String BUILTIN_PREFIX = "builtin:";
 
     public Rule(String id, long version, List<String> input, Map<String, String> output,
                 Map<String, String> filters, String executionPlan) {
+        this(id, version, input, output, filters, executionPlan, false);
+    }
+
+    private Rule(String id, long version, List<String> input, Map<String, String> output,
+                 Map<String, String> filters, String executionPlan, boolean builtin) {
+        this.builtin = builtin;
         this.id = id;
         this.version = version;
         this.input = List.copyOf(input);
@@ -113,13 +123,55 @@ public final class Rule {
         }
         String plan = (String) planObj;
         if (plan.length() > MAX_PLAN_LENGTH) throw new RuleException("the execution plan is too long");
+        if (id.startsWith(BUILTIN_PREFIX)) throw new RuleException("the ids " + BUILTIN_PREFIX + "* are for the built-in rules");
 
         return new Rule(id, version, input, output, filters, plan);
     }
 
+    /**
+     * A built-in rule: the Siddhi app of a file of rules_dir. Its input are the topics of the config
+     * file that the plan uses, and its Detections stream (if any) goes to the detections topic.
+     */
+    public static Rule builtin(String name, String plan, Map<String, StreamConfig> streams, String detectionsTopic)
+            throws RuleException {
+        String id = BUILTIN_PREFIX + name;
+        if (!ID.matcher(id).matches()) throw new RuleException("invalid built-in rule name " + name);
+        if (plan.isBlank()) throw new RuleException("the built-in rule " + name + " is empty");
+        if (plan.length() > MAX_PLAN_LENGTH) throw new RuleException("the built-in rule " + name + " is too long");
+        // The topics named in the plan, not in its comments
+        String code = COMMENTS.matcher(plan).replaceAll(" ");
+        List<String> input = new ArrayList<>();
+        for (String topic : streams.keySet()) {
+            if (Pattern.compile("\\b" + Pattern.quote(topic) + "\\b").matcher(code).find()) input.add(topic);
+        }
+        if (input.isEmpty()) throw new RuleException("the built-in rule " + name + " uses no topic of the config file");
+        Map<String, String> output = new LinkedHashMap<>();
+        if (Pattern.compile("\\b" + DETECTIONS_STREAM + "\\b").matcher(code).find()) output.put(DETECTIONS_STREAM, detectionsTopic);
+        return new Rule(id, 0, input, output, Map.of(), plan, true);
+    }
+
+    // The comments of SiddhiQL: -- to the end of the line, and /* to */
+    private static final Pattern COMMENTS = Pattern.compile("--[^\\n]*|/\\*.*?\\*/", Pattern.DOTALL);
+
+    /** The output stream of the detections: the engine adds rule_id and timestamp to its events. */
+    public static final String DETECTIONS_STREAM = "Detections";
+
+    /**
+     * The definition of the Detections stream, added when a rule writes to it without defining it.
+     * namespace_uuid and organization_uuid keep the tenant of the events: vortex opens the incident
+     * in that namespace and sends the detection to rb_cep_post_<namespace>.
+     */
+    public static final String DETECTIONS_DEFINITION = "define stream " + DETECTIONS_STREAM
+            + " (detection string, name string, severity string, src string, dst string, sensor_name string, "
+            + "sensor_uuid string, namespace_uuid string, organization_uuid string, count long, "
+            + "first_ts long, last_ts long, message string);";
+    private static final Pattern DEFINES_DETECTIONS =
+            Pattern.compile("define\\s+stream\\s+" + DETECTIONS_STREAM + "\\b");
+
     public Map<String, Object> toMap() {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", id);
+        if (builtin) result.put("builtin", true);
         result.put("version", version);
         result.put("input", input);
         result.put("output", output);
@@ -173,6 +225,9 @@ public final class Rule {
             queries.append(" select ").append(String.join(", ", stream.getAttributes().keySet()))
                    .append(" insert into ").append(topic).append(";\n");
         }
+        if (output.containsKey(DETECTIONS_STREAM) && !DEFINES_DETECTIONS.matcher(plan).find()) {
+            app.append(DETECTIONS_DEFINITION).append('\n');
+        }
         app.append(plan.trim());
         if (!plan.trim().endsWith(";")) app.append(';');
         app.append('\n').append(queries);
@@ -185,4 +240,5 @@ public final class Rule {
     public Map<String, String> getOutput() { return output; }
     public Map<String, String> getFilters() { return filters; }
     public String getExecutionPlan() { return executionPlan; }
+    public boolean isBuiltin() { return builtin; }
 }

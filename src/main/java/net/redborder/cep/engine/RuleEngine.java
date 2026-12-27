@@ -76,6 +76,7 @@ public class RuleEngine implements AutoCloseable {
                     }
                     List<Attribute> attributes = definition.getAttributeList();
                     String ruleId = rule.getId();
+                    boolean detections = stream.equals(Rule.DETECTIONS_STREAM);
                     runtime.addCallback(stream, new StreamCallback() {
                         @Override
                         public void receive(Event[] events) {
@@ -84,6 +85,13 @@ public class RuleEngine implements AutoCloseable {
                                 Object[] data = event.getData();
                                 for (int i = 0; i < attributes.size() && i < data.length; i++) {
                                     message.put(attributes.get(i).getName(), data[i]);
+                                }
+                                if (detections) {
+                                    // Siddhi has no null literal: the rules give '' for an unknown field
+                                    message.values().removeIf(v -> v == null || "".equals(v));
+                                    // The rule and the time of each detection (seconds, as the other events)
+                                    message.put("rule_id", ruleId);
+                                    if (message.get("timestamp") == null) message.put("timestamp", event.getTimestamp() / 1000);
                                 }
                                 eventsOut.computeIfAbsent(ruleId, k -> new AtomicLong()).incrementAndGet();
                                 sink.send(ruleId, stream, topic, message);
@@ -144,6 +152,13 @@ public class RuleEngine implements AutoCloseable {
 
     /** Adds a rule, or replaces it when its version is greater than the running one. */
     public void add(Rule rule) throws RuleException {
+        if (rule.isBuiltin()) throw new RuleException("the built-in rules come from rules_dir");
+        synchronized (this) {
+            addRunning(rule);
+        }
+    }
+
+    private void addRunning(Rule rule) throws RuleException {
         synchronized (this) {
             RunningRule present = rules.get(rule.getId());
             if (present != null && present.rule.getVersion() >= rule.getVersion()) {
@@ -162,6 +177,7 @@ public class RuleEngine implements AutoCloseable {
         synchronized (this) {
             RunningRule present = rules.get(id);
             if (present == null) throw new RuleNotFoundException("rule with id " + id + " is not present");
+            if (present.rule.isBuiltin()) throw new RuleNotFoundException("the built-in rule " + id + " can only be removed from rules_dir");
             Map<String, RunningRule> next = new LinkedHashMap<>(rules);
             next.remove(id);
             swap(next, List.of(present));
@@ -183,6 +199,10 @@ public class RuleEngine implements AutoCloseable {
             Map<String, RunningRule> current = rules;
             List<RunningRule> started = new ArrayList<>();
             Map<String, RunningRule> next = new LinkedHashMap<>();
+            // The built-in rules are not managed by the REST API: they stay
+            for (RunningRule r : current.values()) {
+                if (r.rule.isBuiltin()) next.put(r.rule.getId(), r);
+            }
             try {
                 for (Rule r : list) {
                     RunningRule present = current.get(r.getId());
@@ -221,6 +241,32 @@ public class RuleEngine implements AutoCloseable {
         return result;
     }
 
+    /**
+     * Starts the built-in rules: one per *.siddhi file of the directory, in name order. A rule that
+     * does not compile (a topic that is not in the config file, a typo) is logged and skipped.
+     */
+    public void loadBuiltinRules(Path dir, String detectionsTopic) {
+        if (dir == null || !Files.isDirectory(dir)) return;
+        List<Path> files;
+        try (var stream = Files.list(dir)) {
+            files = stream.filter(f -> f.getFileName().toString().endsWith(".siddhi")).sorted().toList();
+        } catch (IOException e) {
+            log.error("Could not list the built-in rules of {}: {}", dir, e.getMessage());
+            return;
+        }
+        int loaded = 0;
+        for (Path f : files) {
+            String name = f.getFileName().toString().replaceAll("\\.siddhi$", "");
+            try {
+                addRunning(Rule.builtin(name, Files.readString(f), streams, detectionsTopic));
+                loaded++;
+            } catch (IOException | RuleException e) {
+                log.error("Could not load the built-in rule {}: {}", f, e.getMessage());
+            }
+        }
+        log.info("Loaded {} of {} built-in rules from {}", loaded, files.size(), dir);
+    }
+
     /** The topics that the running rules use. */
     public Set<String> topics() {
         Set<String> topics = new TreeSet<>();
@@ -236,6 +282,7 @@ public class RuleEngine implements AutoCloseable {
     public Map<String, Object> stats() {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("rules", rules.size());
+        result.put("builtin_rules", rules.values().stream().filter(r -> r.rule.isBuiltin()).count());
         result.put("topics", topics());
         result.put("events_in", counters(eventsIn));
         result.put("events_out", counters(eventsOut));
@@ -255,7 +302,9 @@ public class RuleEngine implements AutoCloseable {
         try {
             Path dir = stateFile.toAbsolutePath().getParent();
             Path tmp = Files.createTempFile(dir, ".state", ".json");
-            Files.writeString(tmp, mapper.writeValueAsString(list()));
+            List<Map<String, Object>> saved = new ArrayList<>();
+            for (RunningRule r : rules.values()) if (!r.rule.isBuiltin()) saved.add(r.rule.toMap());
+            Files.writeString(tmp, mapper.writeValueAsString(saved));
             Files.move(tmp, stateFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException | RuntimeException e) {
             log.error("Could not write the state file {}: {}", stateFile, e.getMessage());

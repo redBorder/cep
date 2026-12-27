@@ -30,6 +30,8 @@ class ConfigTest {
         // classification is twice in the template of the cookbook: one attribute
         assertEquals(1, c.getStreams().get("rb_event_post").getAttributes().keySet().stream().filter("classification"::equals).count());
         assertEquals("/tmp/state.json", c.getStateFile().toString());
+        assertEquals("/etc/redborder-cep/rules.d", c.getRulesDir().toString());
+        assertEquals("rb_cep", c.getDetectionsTopic());
     }
 
     @Test

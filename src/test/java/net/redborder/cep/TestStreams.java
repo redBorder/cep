@@ -11,6 +11,7 @@ public final class TestStreams {
 
     public static final String YAML = String.join("\n",
             "rest_uri: http://127.0.0.1:0/",
+            "rules_dir: /etc/redborder-cep/rules.d",
             "state_file: /tmp/state.json",
             "sources:",
             "  - name: kafka",
@@ -56,6 +57,8 @@ public final class TestStreams {
             "      source: string",
             "      target: string",
             "      status: string",
+            "      namespace_uuid: string",
+            "      sensor_uuid: string",
             "      sensor_name: string",
             "      timestamp: long",
             "  rb_monitor:",
