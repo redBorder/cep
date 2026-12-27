@@ -3,14 +3,19 @@ package net.redborder.cep.kafka;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import net.redborder.cep.engine.RuleEngine;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.consumer.ConsumerRebalanceListener;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.WakeupException;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.time.Duration;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
@@ -21,7 +26,13 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * Reads the JSON events of the topics that the rules use (only those: the subscription follows the
  * rules), and the topics of their namespaces (<topic>_<namespace uuid>, see NamespaceTopics, also
- * the ones created later), and sends them to the engine with the topic without the namespace. One consumer of the group kafka_group_id, from the latest
+ * the ones created later), and sends them to the engine with the topic without the namespace.
+ *
+ * Only live events: the windows of the rules are on the clock of the engine, so the events kept
+ * in Kafka while the engine was stopped (or did not read a topic) would all fall in the same
+ * window and give false detections (a port scan from the flows of an hour). A partition starts at
+ * its end; the committed offsets of the group are not used. A partition that the engine was
+ * reading and gets back in a rebalance goes on from where it was. One consumer of the group kafka_group_id, from the latest
  * offsets: the rules work on live events.
  */
 public class KafkaSource implements AutoCloseable {
@@ -32,6 +43,8 @@ public class KafkaSource implements AutoCloseable {
     private final KafkaConsumer<String, String> consumer;
     private final AtomicReference<Set<String>> pendingTopics = new AtomicReference<>();
     private final AtomicLong invalidEvents = new AtomicLong();
+    /** Where the engine was in the partitions it read before the last rebalance. */
+    private final Map<TopicPartition, Long> positions = new HashMap<>();
     private final Thread thread;
     private volatile boolean running = true;
 
@@ -42,7 +55,8 @@ public class KafkaSource implements AutoCloseable {
         props.put(ConsumerConfig.GROUP_ID_CONFIG, groupId);
         props.put(ConsumerConfig.CLIENT_ID_CONFIG, "redborder-cep");
         props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "latest");
-        props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "true");
+        // The offsets of the group are never used (see the class)
+        props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "false");
         // The topic of a new namespace is found in the next refresh of the metadata (5 min by default)
         props.put(ConsumerConfig.METADATA_MAX_AGE_CONFIG, "60000");
         props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
@@ -71,8 +85,10 @@ public class KafkaSource implements AutoCloseable {
                     if (topics != null && !topics.equals(subscribed)) {
                         if (topics.isEmpty()) {
                             consumer.unsubscribe();
+                            // Not where it was: the next subscription may come much later
+                            positions.clear();
                         } else {
-                            consumer.subscribe(NamespaceTopics.pattern(topics));
+                            consumer.subscribe(NamespaceTopics.pattern(topics), rebalanceListener);
                         }
                         subscribed = topics;
                         log.info("Subscribed to {}", topics.isEmpty() ? "no topics" : topics + " and their namespace topics");
@@ -108,6 +124,38 @@ public class KafkaSource implements AutoCloseable {
             consumer.close();
         }
     }
+
+    /** Runs in the thread of the consumer (in poll). */
+    private final ConsumerRebalanceListener rebalanceListener = new ConsumerRebalanceListener() {
+        @Override
+        public void onPartitionsRevoked(Collection<TopicPartition> partitions) {
+            for (TopicPartition p : partitions) {
+                try {
+                    positions.put(p, consumer.position(p));
+                } catch (RuntimeException e) {
+                    positions.remove(p);
+                }
+            }
+        }
+
+        @Override
+        public void onPartitionsLost(Collection<TopicPartition> partitions) {
+            partitions.forEach(positions::remove);
+        }
+
+        @Override
+        public void onPartitionsAssigned(Collection<TopicPartition> partitions) {
+            for (TopicPartition p : partitions) {
+                Long position = positions.remove(p);
+                if (position != null) {
+                    consumer.seek(p, position);
+                } else {
+                    consumer.seekToEnd(List.of(p));
+                }
+            }
+            positions.clear();
+        }
+    };
 
     private void sleep() {
         try {
