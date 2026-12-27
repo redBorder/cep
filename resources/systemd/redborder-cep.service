@@ -1,12 +1,27 @@
 [Unit]
 Description=redborder Complex Event Processor
+After=network-online.target
+Wants=network-online.target
 
 [Service]
-WorkingDirectory=/usr/lib/redborder-cep
-ExecStart=/bin/java -Dlog4j.configurationFile=/etc/redborder-cep/log4j2.xml -jar cep.jar /etc/redborder-cep/config.yml
-Restart=always
 Type=simple
+User=redborder-cep
+Group=redborder-cep
+WorkingDirectory=/usr/lib/redborder-cep
+# /var/lib/redborder-cep (state.json of the rules) and /var/log/redborder-cep, owned by redborder-cep
+StateDirectory=redborder-cep
+LogsDirectory=redborder-cep
+Environment="JAVA_OPTS=-Xms256m -Xmx1g"
+# JAVA_OPTS of the cookbook (the heap for the memory of the service)
+EnvironmentFile=-/etc/sysconfig/redborder-cep
+ExecStart=/usr/lib/jvm/jre-17/bin/java $JAVA_OPTS -Dlog4j.configurationFile=/etc/redborder-cep/log4j2.xml -jar /usr/lib/redborder-cep/cep.jar /etc/redborder-cep/config.yml
+Restart=always
+RestartSec=5
 SuccessExitStatus=143
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
 
 [Install]
 WantedBy=multi-user.target

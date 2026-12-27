@@ -1,0 +1,172 @@
+package net.redborder.cep.engine;
+
+import net.redborder.cep.config.Config;
+import net.redborder.cep.config.StreamConfig;
+
+import java.util.*;
+import java.util.regex.Pattern;
+
+/**
+ * A rule as the REST API receives it (the webui sends them from its correlation engine rules):
+ *
+ * <pre>
+ * {"id": "12", "version": 1735000000,
+ *  "input": ["rb_flow_post", "rb_event_post"],
+ *  "output": {"outputStream": "rb_alarm"},
+ *  "filters": {"sensor_name": "ips-1"},
+ *  "executionPlan": "from rb_flow_post#window.time(1 min) ... insert into outputStream;"}
+ * </pre>
+ *
+ * The execution plan uses the input topics as its streams: this class defines them (with the
+ * attributes of the config file) and puts them in front of the plan, through the optional filters.
+ */
+public final class Rule {
+    private static final Pattern ID = Pattern.compile("[A-Za-z0-9_.:-]{1,128}");
+    private static final Pattern TOPIC = Pattern.compile("[A-Za-z0-9._-]{1,249}");
+    private static final Pattern APP_NAME = Pattern.compile("@app\\s*:\\s*name", Pattern.CASE_INSENSITIVE);
+    // Siddhi 3 called the standard deviation aggregator stddev, Siddhi 5 stdDev
+    private static final Pattern STDDEV = Pattern.compile("\\bstddev\\s*\\(");
+    static final int MAX_PLAN_LENGTH = 65536;
+
+    private final String id;
+    private final long version;
+    private final List<String> input;
+    private final Map<String, String> output;
+    private final Map<String, String> filters;
+    private final String executionPlan;
+
+    public Rule(String id, long version, List<String> input, Map<String, String> output,
+                Map<String, String> filters, String executionPlan) {
+        this.id = id;
+        this.version = version;
+        this.input = List.copyOf(input);
+        this.output = Collections.unmodifiableMap(new LinkedHashMap<>(output));
+        this.filters = Collections.unmodifiableMap(new LinkedHashMap<>(filters));
+        this.executionPlan = executionPlan;
+    }
+
+    /** Reads and checks the fields of a rule of the REST API. */
+    @SuppressWarnings("unchecked")
+    public static Rule fromMap(Map<String, Object> map) throws RuleException {
+        if (map == null) throw new RuleException("the rule is empty");
+
+        Object idObj = map.get("id");
+        if (idObj == null) throw new RuleException("required field id not found");
+        String id = idObj.toString();
+        if (!ID.matcher(id).matches()) throw new RuleException("invalid rule id " + id);
+
+        long version = 0;
+        Object v = map.get("version");
+        if (v instanceof Number) {
+            version = ((Number) v).longValue();
+        } else if (v != null) {
+            try {
+                version = Long.parseLong(v.toString());
+            } catch (NumberFormatException e) {
+                throw new RuleException("invalid type for field version");
+            }
+        }
+
+        Object inputObj = map.get("input");
+        if (!(inputObj instanceof List) || ((List<Object>) inputObj).isEmpty()) {
+            throw new RuleException("required field input not found (a list of topics)");
+        }
+        List<String> input = new ArrayList<>();
+        for (Object t : (List<Object>) inputObj) {
+            if (!(t instanceof String)) throw new RuleException("invalid type for field input");
+            if (!input.contains(t)) input.add((String) t);
+        }
+
+        Object outputObj = map.get("output");
+        if (!(outputObj instanceof Map)) throw new RuleException("required field output not found (stream: topic)");
+        Map<String, String> output = new LinkedHashMap<>();
+        for (Map.Entry<Object, Object> e : ((Map<Object, Object>) outputObj).entrySet()) {
+            String stream = String.valueOf(e.getKey());
+            String topic = e.getValue() == null ? null : e.getValue().toString();
+            if (!Config.IDENTIFIER.matcher(stream).matches()) throw new RuleException("invalid output stream " + stream);
+            if (topic == null || !TOPIC.matcher(topic).matches()) throw new RuleException("invalid output topic " + topic);
+            output.put(stream, topic);
+        }
+
+        Map<String, String> filters = new LinkedHashMap<>();
+        Object filtersObj = map.get("filters");
+        if (filtersObj instanceof Map) {
+            for (Map.Entry<Object, Object> e : ((Map<Object, Object>) filtersObj).entrySet()) {
+                String field = String.valueOf(e.getKey());
+                String value = e.getValue() == null ? "" : e.getValue().toString();
+                if (!Config.IDENTIFIER.matcher(field).matches()) throw new RuleException("invalid filter field " + field);
+                // The value goes inside a SiddhiQL string literal
+                if (value.matches("(?s).*['\"\\\\\\r\\n].*")) throw new RuleException("invalid filter value for " + field);
+                filters.put(field, value);
+            }
+        } else if (filtersObj != null) {
+            throw new RuleException("invalid type for field filters");
+        }
+
+        Object planObj = map.get("executionPlan");
+        if (!(planObj instanceof String) || ((String) planObj).isBlank()) {
+            throw new RuleException("required field executionPlan not found");
+        }
+        String plan = (String) planObj;
+        if (plan.length() > MAX_PLAN_LENGTH) throw new RuleException("the execution plan is too long");
+
+        return new Rule(id, version, input, output, filters, plan);
+    }
+
+    public Map<String, Object> toMap() {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("id", id);
+        result.put("version", version);
+        result.put("input", input);
+        result.put("output", output);
+        result.put("filters", filters);
+        result.put("executionPlan", executionPlan);
+        return result;
+    }
+
+    /** The name of the input stream of a topic, before the filters (raw_rb_flow_post). */
+    static String rawStream(String topic) {
+        return "raw_" + topic;
+    }
+
+    /**
+     * The full Siddhi app of the rule: the definitions of its input topics, their filters and the
+     * execution plan.
+     */
+    public String siddhiApp(Map<String, StreamConfig> streams) throws RuleException {
+        StringBuilder app = new StringBuilder();
+        if (!APP_NAME.matcher(executionPlan).find()) {
+            app.append("@app:name('cep_rule_").append(id.replaceAll("[^A-Za-z0-9_]", "_")).append("')\n");
+        }
+        for (String topic : input) {
+            StreamConfig stream = streams.get(topic);
+            if (stream == null) throw new RuleException("no stream definition found for topic " + topic + " on rule " + id);
+            app.append("define stream ").append(rawStream(topic)).append(" (").append(stream.attributeList()).append(");\n");
+        }
+        for (String topic : input) {
+            StreamConfig stream = streams.get(topic);
+            app.append("from ").append(rawStream(topic));
+            if (!filters.isEmpty()) {
+                StringJoiner conditions = new StringJoiner(" and ", "[", "]");
+                for (Map.Entry<String, String> f : filters.entrySet()) {
+                    if (!stream.getAttributes().containsKey(f.getKey())) {
+                        throw new RuleException("the filter field " + f.getKey() + " is not an attribute of " + topic);
+                    }
+                    conditions.add(f.getKey() + " == '" + f.getValue() + "'");
+                }
+                app.append(conditions);
+            }
+            app.append(" select ").append(String.join(", ", stream.getAttributes().keySet()))
+               .append(" insert into ").append(topic).append(";\n");
+        }
+        app.append(STDDEV.matcher(executionPlan).replaceAll("stdDev("));
+        return app.toString();
+    }
+
+    public String getId() { return id; }
+    public long getVersion() { return version; }
+    public List<String> getInput() { return input; }
+    public Map<String, String> getOutput() { return output; }
+    public Map<String, String> getFilters() { return filters; }
+    public String getExecutionPlan() { return executionPlan; }
+}
