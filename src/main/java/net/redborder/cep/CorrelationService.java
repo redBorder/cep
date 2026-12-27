@@ -26,6 +26,7 @@ public class CorrelationService {
         Sinks sinks = Sinks.fromNames(config.getSinks(), config.getKafkaBrokers());
         RuleEngine engine = new RuleEngine(config.getStreams(), sinks, config.getStateFile());
         KafkaSource source = new KafkaSource(config.getKafkaBrokers(), config.getKafkaGroupId(), engine);
+        engine.loadBuiltinRules(config.getRulesDir(), config.getDetectionsTopic());
         engine.restore();
         engine.setTopicsListener(source::setTopics);
         source.start();

@@ -21,6 +21,8 @@ import java.util.regex.Pattern;
  * state_file: /var/lib/redborder-cep/state.json
  * kafka_brokers: kafka.service:9092      # also read from the kafka sink or source (older files)
  * kafka_group_id: redborder-cep
+ * rules_dir: /etc/redborder-cep/rules.d  # built-in rules, one Siddhi app per *.siddhi file
+ * detections_topic: rb_cep               # where the Detections stream of the rules goes
  * sinks:
  *   - name: kafka
  *   - name: syslog
@@ -43,6 +45,7 @@ public final class Config {
     public static final String DEFAULT_BROKERS = "127.0.0.1:9092";
     public static final String DEFAULT_GROUP_ID = "redborder-cep";
     public static final String DEFAULT_REST_URI = "http://127.0.0.1:8478/";
+    public static final String DEFAULT_DETECTIONS_TOPIC = "rb_cep";
 
     private final URI restUri;
     private final Path stateFile;
@@ -50,15 +53,24 @@ public final class Config {
     private final String kafkaGroupId;
     private final List<String> sinks;
     private final Map<String, StreamConfig> streams;
+    private final Path rulesDir;
+    private final String detectionsTopic;
 
     public Config(URI restUri, Path stateFile, String kafkaBrokers, String kafkaGroupId,
                   List<String> sinks, Map<String, StreamConfig> streams) {
+        this(restUri, stateFile, kafkaBrokers, kafkaGroupId, sinks, streams, null, DEFAULT_DETECTIONS_TOPIC);
+    }
+
+    public Config(URI restUri, Path stateFile, String kafkaBrokers, String kafkaGroupId,
+                  List<String> sinks, Map<String, StreamConfig> streams, Path rulesDir, String detectionsTopic) {
         this.restUri = restUri;
         this.stateFile = stateFile;
         this.kafkaBrokers = kafkaBrokers;
         this.kafkaGroupId = kafkaGroupId;
         this.sinks = List.copyOf(sinks);
         this.streams = Collections.unmodifiableMap(new LinkedHashMap<>(streams));
+        this.rulesDir = rulesDir;
+        this.detectionsTopic = detectionsTopic;
     }
 
     public static Config load(Path file) throws IOException {
@@ -124,8 +136,10 @@ public final class Config {
             }
         }
 
+        String rulesDir = string(map.get("rules_dir"), null);
         return new Config(restUri, state == null ? null : Path.of(state), brokers,
-                string(map.get("kafka_group_id"), DEFAULT_GROUP_ID), sinks, streams);
+                string(map.get("kafka_group_id"), DEFAULT_GROUP_ID), sinks, streams,
+                rulesDir == null ? null : Path.of(rulesDir), string(map.get("detections_topic"), DEFAULT_DETECTIONS_TOPIC));
     }
 
     /** The name of a sink: kafka, syslog or console (from its name, or from the class of older files). */
@@ -176,4 +190,8 @@ public final class Config {
     public String getKafkaGroupId() { return kafkaGroupId; }
     public List<String> getSinks() { return sinks; }
     public Map<String, StreamConfig> getStreams() { return streams; }
+    /** The directory of the built-in rules (*.siddhi), or null. */
+    public Path getRulesDir() { return rulesDir; }
+    /** The topic of the Detections stream of the rules. */
+    public String getDetectionsTopic() { return detectionsTopic; }
 }
