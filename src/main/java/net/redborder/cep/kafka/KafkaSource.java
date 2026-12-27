@@ -32,8 +32,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * in Kafka while the engine was stopped (or did not read a topic) would all fall in the same
  * window and give false detections (a port scan from the flows of an hour). A partition starts at
  * its end; the committed offsets of the group are not used. A partition that the engine was
- * reading and gets back in a rebalance goes on from where it was. One consumer of the group kafka_group_id, from the latest
- * offsets: the rules work on live events.
+ * reading and gets back in a rebalance goes on from where it was.
+ *
+ * Only the active engine of the cluster reads (see KafkaLeader): on standby it reads no topic.
  */
 public class KafkaSource implements AutoCloseable {
     private static final Logger log = LogManager.getLogger(KafkaSource.class);
@@ -42,6 +43,9 @@ public class KafkaSource implements AutoCloseable {
     private final RuleEngine engine;
     private final KafkaConsumer<String, String> consumer;
     private final AtomicReference<Set<String>> pendingTopics = new AtomicReference<>();
+    /** The topics of the rules, and whether this engine is the active one. */
+    private Set<String> ruleTopics = Set.of();
+    private boolean active = false;
     private final AtomicLong invalidEvents = new AtomicLong();
     /** Where the engine was in the partitions it read before the last rebalance. */
     private final Map<TopicPartition, Long> positions = new HashMap<>();
@@ -66,8 +70,23 @@ public class KafkaSource implements AutoCloseable {
     }
 
     /** Called by the engine with the topics of its rules. */
-    public void setTopics(Set<String> topics) {
-        pendingTopics.set(new TreeSet<>(topics));
+    public synchronized void setTopics(Set<String> topics) {
+        ruleTopics = new TreeSet<>(topics);
+        update();
+    }
+
+    /** Called by KafkaLeader: only the active engine reads. */
+    public synchronized void setActive(boolean value) {
+        active = value;
+        update();
+    }
+
+    public synchronized boolean isActive() {
+        return active;
+    }
+
+    private void update() {
+        pendingTopics.set(active ? ruleTopics : Set.of());
         consumer.wakeup();
     }
 

@@ -11,7 +11,8 @@ detect patterns, sequences and the absence of events.
   topics that the rules can use and the attributes of their JSON events.
 - The rules come through a REST API. The webui sends its correlation engine rules there.
 - The service subscribes to the topics that the running rules use, and only to those. It reads
-  from the latest offsets with the consumer group `kafka_group_id`.
+  from the latest offsets with the consumer group `kafka_group_id`. Only the active engine of the
+  cluster reads (see Several managers).
 - The events of the output streams of the rules go to the sinks: Kafka (the topic of the rule)
   and syslog.
 - The running rules are saved in the state file and started again with the service.
@@ -19,8 +20,20 @@ detect patterns, sequences and the absence of events.
 The Kafka bridge is part of this service (kafka-clients 3.9). The Kafka connector of Siddhi
 (siddhi-io-kafka) still uses the 0.10 client.
 
-The state of the windows and patterns lives in each node. If the service runs on several
-managers with the same consumer group, each one only sees some partitions of each topic.
+## Several managers
+
+The state of the windows and patterns lives in each engine, and the events have no key: if
+several engines read the same consumer group, each one sees part of the events of every host,
+the rules with windows do not reach their thresholds and the others give one detection per
+engine. So only one engine of the cluster reads the events:
+
+- All the engines join the consumer group `{kafka_group_id}-leader` on the topic `rb_cep_leader`,
+  of one partition (the engine creates it, with up to 3 replicas). The one that has the partition
+  is the active engine and reads the topics of the rules. The others are on standby: they keep the
+  same rules (the webui sends them to all the engines) and read nothing.
+- When the active engine stops or does not answer for 10 s, Kafka gives the partition to another
+  one, that reads from the end of the topics. The windows start empty there.
+- `GET /v1/stats` says `"active": true` in the active engine.
 
 ## Rules
 
