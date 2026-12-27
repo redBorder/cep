@@ -37,11 +37,37 @@ managers with the same consumer group, each one only sees some partitions of eac
 
 - `input`: the topics of the rule. In the execution plan each topic is a stream with the same name
   and the attributes of the config file.
+  A topic is read with the topics of its namespaces: vortex sends the events of a namespace to
+  `<topic>_<namespace uuid>` and only the events without namespace to `<topic>`. Their events get
+  the `namespace_uuid` of the topic if they do not have it. Not `<topic>_discard`. The topic of a
+  new namespace is found within a minute.
 - `output`: output stream of the plan → topic.
 - `filters` (optional): `attribute == value` conditions for every input topic.
 - `version`: a rule only replaces a running one with the same id if its version is greater.
 
-The aggregator `stddev` of Siddhi 3 is accepted as `stdDev`.
+The aggregator `stddev` of Siddhi 3 is accepted as `stdDev`. The string functions of
+siddhi-execution-string (`str:concat`, `str:split`, `str:regexp`...) are available.
+
+## Built-in rules and detections
+
+Every `*.siddhi` file of `rules_dir` is a rule (`builtin:<file name>`), loaded at start. Its input
+are the topics of the config file that the plan names. A built-in rule is not saved in the state
+file and the REST API cannot replace or remove it (`synchronize` keeps it). A file that does not
+compile is logged and skipped.
+
+A rule that writes to the `Detections` stream sends its detections to `detections_topic` (rb_cep),
+where vortex opens the incidents (cep pipeline). If the plan does not define the stream, it gets
+this one:
+
+```
+define stream Detections (detection string, name string, severity string, src string, dst string,
+  sensor_name string, sensor_uuid string, namespace_uuid string, organization_uuid string,
+  count long, first_ts long, last_ts long, message string);
+```
+
+The engine adds `rule_id` and `timestamp` and leaves out the empty fields (Siddhi has no null: a
+rule gives `''`). Keep `namespace_uuid` of the events: the detection and its incident stay in that
+namespace (rb_cep_post_<namespace uuid>).
 
 ## REST API
 
@@ -62,6 +88,8 @@ rest_uri: http://10.0.0.1:8478/
 state_file: /var/lib/redborder-cep/state.json
 kafka_brokers: kafka.service:9092
 kafka_group_id: redborder-cep
+rules_dir: /etc/redborder-cep/rules.d
+detections_topic: rb_cep
 sinks:
   - name: kafka
   - name: syslog

@@ -133,6 +133,75 @@ class RuleEngineTest {
         assertEquals("rb_cep", sink.topics.get(0));
     }
 
+    static final String DETECTIONS = "define stream Detections (detection string, severity string, src string, "
+            + "namespace_uuid string, count long);\n";
+
+    @Test
+    void loadsTheBuiltinRules() throws Exception {
+        Path rules = Files.createDirectories(dir.resolve("rules.d"));
+        // Per namespace: the same private IP in two tenants is two sources
+        Files.writeString(rules.resolve("bruteforce.siddhi"), DETECTIONS
+                + "from rb_vault_post[status == 'fail'] select str:concat(ifThenElse(namespace_uuid is null, '', namespace_uuid), '|', "
+                + "str:split(source, ':', 0)) as k, str:split(source, ':', 0) as ip, namespace_uuid insert into Fails;\n"
+                + "partition with (k of Fails) begin from every e=Fails<3:3> select 'bruteforce' as detection, 'high' as severity, "
+                + "e[0].ip as src, e[0].namespace_uuid as namespace_uuid, 3L as count insert into Detections; end;");
+        Files.writeString(rules.resolve("broken.siddhi"), "from rb_nope select a insert into Detections;");
+        Files.writeString(rules.resolve("notes.txt"), "not a rule");
+        engine(dir.resolve("state.json")).loadBuiltinRules(rules, "rb_cep");
+        assertEquals(Set.of("builtin:bruteforce"), ids());
+        assertEquals(true, engine.list().get(0).get("builtin"));
+        assertEquals(List.of("rb_vault_post"), engine.list().get(0).get("input"));
+
+        for (int i = 0; i < 2; i++) engine.dispatch("rb_vault_post", vaultNs("10.0.0.5:4000", "ns-a"));
+        for (int i = 0; i < 2; i++) engine.dispatch("rb_vault_post", vaultNs("10.0.0.5:4001", "ns-b"));
+        assertTrue(sink.events.isEmpty(), sink.events.toString());
+        engine.dispatch("rb_vault_post", vaultNs("10.0.0.5:4002", "ns-b"));
+        assertEquals(1, sink.events.size(), sink.events.toString());
+        Map<String, Object> d = sink.events.get(0);
+        assertEquals("10.0.0.5", d.get("src"));
+        assertEquals("ns-b", d.get("namespace_uuid"));
+        assertEquals("builtin:bruteforce", d.get("rule_id"));
+        assertTrue(((Long) d.get("timestamp")) > 1_700_000_000L, d.toString());
+        assertEquals("rb_cep", sink.topics.get(0));
+
+        // The REST API does not touch them, and they are not saved in the state file
+        engine.synchronize(List.of(rule("1", 1, List.of("rb_flow_post"), "from rb_flow_post select lan_ip insert into outputStream;")));
+        assertEquals(Set.of("builtin:bruteforce", "1"), ids());
+        engine.synchronize(List.of());
+        assertEquals(Set.of("builtin:bruteforce"), ids());
+        assertThrows(RuleNotFoundException.class, () -> engine.remove("builtin:bruteforce"));
+        assertThrows(RuleException.class, () -> Rule.fromMap(RuleTest.rule("builtin:x", 1, List.of("rb_flow_post"),
+                "from rb_flow_post select lan_ip insert into outputStream;")));
+        assertFalse(Files.readString(dir.resolve("state.json")).contains("builtin"));
+        assertEquals(1L, engine.stats().get("builtin_rules"));
+    }
+
+    @Test
+    void addsTheDetectionsDefinition() throws Exception {
+        Path rules = Files.createDirectories(dir.resolve("rules.d"));
+        Files.writeString(rules.resolve("silent.siddhi"), "-- not rb_flow_post, only rb_vault_post\n/* rb_loc_post */\n"
+                + "from rb_vault_post[status == 'fail'] select 'fail' as detection, 'Failed login' as name, 'low' as severity, "
+                + "source as src, target as dst, sensor_name, sensor_uuid, namespace_uuid, '' as organization_uuid, "
+                + "1L as count, timestamp as first_ts, timestamp as last_ts, str:concat('from ', source) as message insert into Detections;");
+        engine(dir.resolve("state.json")).loadBuiltinRules(rules, "rb_cep");
+        assertEquals(Set.of("builtin:silent"), ids());
+        assertEquals(List.of("rb_vault_post"), engine.list().get(0).get("input"));
+        engine.dispatch("rb_vault_post", vaultNs("10.0.0.9", "ns-a"));
+        assertEquals(1, sink.events.size(), sink.events.toString());
+        Map<String, Object> d = sink.events.get(0);
+        assertEquals("Failed login", d.get("name"));
+        assertEquals("ns-a", d.get("namespace_uuid"));
+        assertEquals("from 10.0.0.9", d.get("message"));
+        // Siddhi has no null: the empty fields are left out of the detection
+        assertFalse(d.containsKey("organization_uuid"), d.toString());
+    }
+
+    static Map<String, Object> vaultNs(String source, String ns) {
+        Map<String, Object> m = vault(source, "fail");
+        m.put("namespace_uuid", ns);
+        return m;
+    }
+
     @Test
     void runsAbsentPatternRules() throws Exception {
         String plan = "partition with (sensor_name of rb_monitor) begin "
