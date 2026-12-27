@@ -41,6 +41,9 @@ managers with the same consumer group, each one only sees some partitions of eac
   `<topic>_<namespace uuid>` and only the events without namespace to `<topic>`. Their events get
   the `namespace_uuid` of the topic if they do not have it. Not `<topic>_discard`. The topic of a
   new namespace is found within a minute.
+  Only live events: the windows are on the clock of the engine, so the events kept in Kafka while
+  the engine was stopped are not read (they would fall in one window). A partition starts at its
+  end; one that the engine gets back in a rebalance goes on from where it was.
 - `output`: output stream of the plan → topic.
 - `filters` (optional): `attribute == value` conditions for every input topic.
 - `version`: a rule only replaces a running one with the same id if its version is greater.
