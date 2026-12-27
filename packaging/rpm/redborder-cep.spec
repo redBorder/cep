@@ -52,6 +52,10 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 /usr/lib/systemd/system/redborder-cep.service
 
 %changelog
+* Sun Dec 27 2026 Miguel Negrón <manegron@redborder.com> - 4.2.0-1
+- Validate a rule and list the streams with the REST API (rule editor of the webui)
+- Give the errors of a rule the lines of its execution plan
+- Keep the state file when the built-in rules load
 * Sun Dec 27 2026 Miguel Negrón <manegron@redborder.com> - 4.1.1-1
 - Read only live events: the backlog of Kafka gave false detections
 * Sun Dec 27 2026 Miguel Negrón <manegron@redborder.com> - 4.1.0-1
