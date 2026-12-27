@@ -2,6 +2,7 @@ package net.redborder.cep;
 
 import net.redborder.cep.config.Config;
 import net.redborder.cep.engine.RuleEngine;
+import net.redborder.cep.kafka.KafkaLeader;
 import net.redborder.cep.kafka.KafkaSource;
 import net.redborder.cep.rest.RestServer;
 import net.redborder.cep.sinks.Sinks;
@@ -30,10 +31,14 @@ public class CorrelationService {
         engine.restore();
         engine.setTopicsListener(source::setTopics);
         source.start();
+        // Only one engine of the cluster reads the events
+        KafkaLeader leader = new KafkaLeader(config.getKafkaBrokers(), config.getKafkaGroupId(), source::setActive);
+        leader.start();
 
         RestServer rest = new RestServer(config.getRestUri(), engine, () -> {
             Map<String, Object> stats = engine.stats();
             stats.put("invalid_events", source.getInvalidEvents());
+            stats.put("active", source.isActive());
             return stats;
         });
         rest.start();
@@ -42,6 +47,7 @@ public class CorrelationService {
             stopping = true;
             log.info("Stopping redborder-cep");
             rest.close();
+            leader.close();
             source.close();
             engine.close();
             sinks.close();
