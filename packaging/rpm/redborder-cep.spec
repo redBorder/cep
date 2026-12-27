@@ -22,7 +22,7 @@ Requires: java-17-openjdk-headless
 
 %build
 export JAVA_HOME=/usr/lib/jvm/java-17-openjdk
-mvn -B clean package
+mvn -B clean package -Dcep.version=%{version}
 
 %install
 mkdir -p %{buildroot}/usr/lib/%{name}

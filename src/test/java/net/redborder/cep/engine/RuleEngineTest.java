@@ -14,6 +14,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+@SuppressWarnings("unchecked")
 class RuleEngineTest {
     /** Keeps the events of the sinks. */
     static class CaptureSink implements Sink {
@@ -149,6 +150,7 @@ class RuleEngineTest {
         Files.writeString(rules.resolve("notes.txt"), "not a rule");
         engine(dir.resolve("state.json")).loadBuiltinRules(rules, "rb_cep");
         assertEquals(Set.of("builtin:bruteforce"), ids());
+        assertEquals(Set.of("builtin:broken"), ((Map<String, Object>) engine.stats().get("load_errors")).keySet());
         assertEquals(true, engine.list().get(0).get("builtin"));
         assertEquals(List.of("rb_vault_post"), engine.list().get(0).get("input"));
 
@@ -297,8 +299,15 @@ class RuleEngineTest {
         engine(state).restore();
         assertEquals(Set.of("1"), ids());
         assertEquals(3L, engine.list().get(0).get("version"));
+        Map<String, Object> errors = (Map<String, Object>) engine.stats().get("load_errors");
+        assertEquals(Set.of("old"), errors.keySet());
+        assertTrue(errors.get("old").toString().contains("unknownWindow"), errors.toString());
         engine.dispatch("rb_flow_post", flow("10.0.0.9", "1.1.1.1", 1, "f1"));
         assertEquals("10.0.0.9", sink.events.get(0).get("lan_ip"));
+
+        // The webui sends the rules again: the error of the start is gone
+        engine.synchronize(List.of(rule("1", 3, List.of("rb_flow_post"), "from rb_flow_post select lan_ip insert into outputStream;")));
+        assertEquals(Map.of(), engine.stats().get("load_errors"));
     }
 
     @Test
@@ -328,6 +337,8 @@ class RuleEngineTest {
         assertEquals(1, stats.get("rules"));
         assertEquals(Map.of("rb_flow_post", 2L), stats.get("events_in"));
         assertEquals(Map.of("1", 2L), stats.get("events_out"));
+        long last = ((Map<String, Long>) stats.get("last_out")).get("1");
+        assertTrue(Math.abs(System.currentTimeMillis() / 1000 - last) < 5, String.valueOf(last));
     }
 
     private Set<String> ids() {

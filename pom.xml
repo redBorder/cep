@@ -17,6 +17,8 @@
         <jackson.version>2.23.1</jackson.version>
         <log4j.version>2.26.1</log4j.version>
         <junit.version>5.13.4</junit.version>
+        <!-- The version of the package (the RPM passes -Dcep.version), in the manifest of the jar -->
+        <cep.version>dev</cep.version>
     </properties>
 
     <dependencies>
@@ -124,6 +126,7 @@
                                     <mainClass>net.redborder.cep.CorrelationService</mainClass>
                                     <manifestEntries>
                                         <Multi-Release>true</Multi-Release>
+                                        <Implementation-Version>${cep.version}</Implementation-Version>
                                     </manifestEntries>
                                 </transformer>
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
