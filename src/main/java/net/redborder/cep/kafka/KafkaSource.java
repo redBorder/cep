@@ -1,0 +1,135 @@
+package net.redborder.cep.kafka;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import net.redborder.cep.engine.RuleEngine;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.common.errors.WakeupException;
+import org.apache.kafka.common.serialization.StringDeserializer;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
+import java.time.Duration;
+import java.util.Map;
+import java.util.Properties;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * Reads the JSON events of the topics that the rules use (only those: the subscription follows the
+ * rules) and sends them to the engine. One consumer of the group kafka_group_id, from the latest
+ * offsets: the rules work on live events.
+ */
+public class KafkaSource implements AutoCloseable {
+    private static final Logger log = LogManager.getLogger(KafkaSource.class);
+
+    private final ObjectMapper mapper = new ObjectMapper();
+    private final RuleEngine engine;
+    private final KafkaConsumer<String, String> consumer;
+    private final AtomicReference<Set<String>> pendingTopics = new AtomicReference<>();
+    private final AtomicLong invalidEvents = new AtomicLong();
+    private final Thread thread;
+    private volatile boolean running = true;
+
+    public KafkaSource(String brokers, String groupId, RuleEngine engine) {
+        this.engine = engine;
+        Properties props = new Properties();
+        props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, brokers);
+        props.put(ConsumerConfig.GROUP_ID_CONFIG, groupId);
+        props.put(ConsumerConfig.CLIENT_ID_CONFIG, "redborder-cep");
+        props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "latest");
+        props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "true");
+        props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
+        props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
+        this.consumer = new KafkaConsumer<>(props);
+        this.thread = new Thread(this::run, "kafka-source");
+    }
+
+    /** Called by the engine with the topics of its rules. */
+    public void setTopics(Set<String> topics) {
+        pendingTopics.set(new TreeSet<>(topics));
+        consumer.wakeup();
+    }
+
+    public void start() {
+        thread.start();
+    }
+
+    @SuppressWarnings("unchecked")
+    private void run() {
+        Set<String> subscribed = Set.of();
+        try {
+            while (running) {
+                Set<String> topics = pendingTopics.getAndSet(null);
+                try {
+                    if (topics != null && !topics.equals(subscribed)) {
+                        if (topics.isEmpty()) {
+                            consumer.unsubscribe();
+                        } else {
+                            consumer.subscribe(topics);
+                        }
+                        subscribed = topics;
+                        log.info("Subscribed to {}", topics.isEmpty() ? "no topics" : topics);
+                    }
+                    topics = null;
+                    if (subscribed.isEmpty()) {
+                        sleep();
+                        continue;
+                    }
+                    for (ConsumerRecord<String, String> record : consumer.poll(Duration.ofMillis(500))) {
+                        Map<String, Object> event;
+                        try {
+                            event = mapper.readValue(record.value(), Map.class);
+                        } catch (Exception e) {
+                            invalidEvents.incrementAndGet();
+                            continue;
+                        }
+                        engine.dispatch(record.topic(), event);
+                    }
+                } catch (WakeupException e) {
+                    // New topics or close(). A change of the subscription that did not finish is retried
+                    if (topics != null) pendingTopics.compareAndSet(null, topics);
+                }
+            }
+        } catch (RuntimeException e) {
+            log.error("The Kafka source stopped", e);
+        } finally {
+            consumer.close();
+        }
+    }
+
+    private void sleep() {
+        try {
+            Thread.sleep(500);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            running = false;
+        }
+    }
+
+    public long getInvalidEvents() {
+        return invalidEvents.get();
+    }
+
+    public boolean isAlive() {
+        return thread.isAlive();
+    }
+
+    public void join() throws InterruptedException {
+        thread.join();
+    }
+
+    @Override
+    public void close() {
+        running = false;
+        consumer.wakeup();
+        try {
+            thread.join(10000);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+}

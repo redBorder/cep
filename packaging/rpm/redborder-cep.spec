@@ -6,11 +6,11 @@ License:  GNU AGPLv3
 URL:  https://github.com/redBorder/cep.git
 Source0: %{name}-%{version}.tar.gz
 
-BuildRequires: maven java-devel
+BuildRequires: maven-openjdk17 java-17-openjdk-devel
 
 Summary: redborder Complex Event Processor
 Group: Services/Monitoring/Correlation
-Requires: java
+Requires: java-17-openjdk-headless
 
 %description
 %{summary}
@@ -21,7 +21,8 @@ Requires: java
 %setup -qn %{name}-%{version}
 
 %build
-mvn clean package
+export JAVA_HOME=/usr/lib/jvm/java-17-openjdk
+mvn -B clean package
 
 %install
 mkdir -p %{buildroot}/usr/lib/%{name}
@@ -39,10 +40,11 @@ getent passwd %{name} >/dev/null || \
     -c "User of %{name} service" %{name}
 exit 0
 
-%post -p /sbin/ldconfig
-systemctl daemon-reload
+%post
+systemctl daemon-reload >/dev/null 2>&1 || :
 
-%postun -p /sbin/ldconfig
+%postun
+systemctl daemon-reload >/dev/null 2>&1 || :
 
 %files
 %defattr(644,root,root)
@@ -50,6 +52,8 @@ systemctl daemon-reload
 /usr/lib/systemd/system/redborder-cep.service
 
 %changelog
+* Sun Dec 27 2026 Miguel Negrón <manegron@redborder.com> - 4.0.0-1
+- Siddhi 5, Java 17 and the current Kafka client; the service runs as redborder-cep
 * Thu Mar 21 2024 Vicente Mesa <vimesa@redborder.com> - 2.0.0-1
 - Don't build the debug package
 * Tue Feb 8 2022 Javier Rodriguez  <javiercrg@redborder.com> - 1.0.1-1
