@@ -6,18 +6,23 @@ on:
       - 'master'
       - 'main'
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     env:
       TAG: $(cat ./VERSION)
-      ACTIONS_ALLOW_UNSECURE_COMMANDS: true
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v2
+        uses: actions/checkout@0717577d45739eb3c851188b29f50ed6c0b2194e # v2.8.0
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Create tag based on metadata.rb
@@ -74,11 +79,49 @@ jobs:
         run: |
           find ./rpms -type f -not -name '*.rpm' -exec rm {} \;
 
+      # SBOM (SPDX) and scan report of the release (LINCE task 25): the source without the
+      # workflows and the payload of the built RPMs (the binaries carry their modules and Go
+      # version). A Critical or High vulnerability with a fix stops the release
+      - name: Extract the payload of the RPMs
+        run: |
+          docker cp ./rpms builder:/sbom-rpms
+          docker exec builder bash -c 'yum install -y -q cpio >/dev/null && mkdir -p /sbom-payload && cd /sbom-payload && for r in /sbom-rpms/*.rpm; do case "$r" in *.src.rpm) ;; *) rpm2cpio "$r" | cpio -idm --quiet ;; esac; done && chmod -R u+rwX /sbom-payload'
+          docker cp builder:/sbom-payload ./sbom-payload
+
+      # Syft and Trivy at a fixed version, checked with their sha256 (no install scripts)
+      - name: Install Syft and Trivy
+        env:
+          SYFT_VERSION: 1.58.0
+          SYFT_SHA256: 8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8
+          TRIVY_VERSION: 0.77.0
+          TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -sSfL -o "$RUNNER_TEMP/syft.tar.gz" "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          echo "${SYFT_SHA256}  $RUNNER_TEMP/syft.tar.gz" | sha256sum -c -
+          curl -sSfL -o "$RUNNER_TEMP/trivy.tar.gz" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  $RUNNER_TEMP/trivy.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/syft.tar.gz" -C "$RUNNER_TEMP/bin" syft
+          tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP/bin" trivy
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Generate SBOM
+        run: |
+          syft scan dir:. --exclude './.github/**' --exclude './rpms/**' --source-name "${{ github.event.repository.name }}" --source-version "${{ env.TAG }}" -o spdx-json="${{ github.event.repository.name }}-sbom.spdx.json"
+
+      - name: Scan SBOM with Trivy
+        run: |
+          trivy sbom --format json --output "${{ github.event.repository.name }}-vulnerabilities.json" "${{ github.event.repository.name }}-sbom.spdx.json"
+          trivy sbom --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed "${{ github.event.repository.name }}-sbom.spdx.json"
+
       - name: Release
         if: success()
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
-          files: ./rpms/*
+          files: |
+            ./rpms/*
+            ${{ github.event.repository.name }}-sbom.spdx.json
+            ${{ github.event.repository.name }}-vulnerabilities.json
           tag_name: ${{ env.TAG }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,69 @@
+name: Generate SBOM
+
+# SBOM (SPDX) of the repository and its scan of known vulnerabilities, on every push and
+# pull request: a Critical or High vulnerability with a fix fails the check (LINCE task 25).
+# The workflows (.github) are not part of the package and are left out of the SBOM.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sbom:
+    name: Generate SBOM
+    runs-on: ubuntu-latest
+    env:
+      NAME: ${{ github.event.repository.name }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # Syft and Trivy at a fixed version, checked with their sha256 (no install scripts)
+      - name: Install Syft and Trivy
+        env:
+          SYFT_VERSION: 1.58.0
+          SYFT_SHA256: 8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8
+          TRIVY_VERSION: 0.77.0
+          TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -sSfL -o "$RUNNER_TEMP/syft.tar.gz" "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          echo "${SYFT_SHA256}  $RUNNER_TEMP/syft.tar.gz" | sha256sum -c -
+          curl -sSfL -o "$RUNNER_TEMP/trivy.tar.gz" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  $RUNNER_TEMP/trivy.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/syft.tar.gz" -C "$RUNNER_TEMP/bin" syft
+          tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP/bin" trivy
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      # Ruby cookbooks: Gemfile.lock gives Syft the gems (nothing without a Gemfile)
+      - name: Generate Gemfile.lock (if needed)
+        run: |
+          if [ -f Gemfile ] && [ ! -f Gemfile.lock ]; then
+            bundle lock || true
+          fi
+
+      # Version from VERSION, or from resources/metadata.rb in the cookbooks
+      - name: Generate SBOM
+        run: |
+          VERSION=$(cat ./VERSION 2>/dev/null || sed -n 's/^version[[:space:]]*//p' ./resources/metadata.rb 2>/dev/null | tr -d "'\"" || true)
+          VERSION=${VERSION:-latest}
+          syft scan dir:. --exclude './.github/**' --source-name "$NAME" --source-version "$VERSION" -o spdx-json="$NAME-sbom.spdx.json"
+
+      - name: Scan SBOM with Trivy
+        run: |
+          trivy sbom --format json --output "$NAME-vulnerabilities.json" "$NAME-sbom.spdx.json"
+          trivy sbom --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed "$NAME-sbom.spdx.json"
+
+      - name: Upload SBOM artifact
+        if: ${{ always() && !env.ACT }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ github.event.repository.name }}-sbom-spdx
+          path: |
+            ${{ github.event.repository.name }}-sbom.spdx.json
+            ${{ github.event.repository.name }}-vulnerabilities.json
