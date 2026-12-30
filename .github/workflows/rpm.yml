@@ -85,7 +85,7 @@ jobs:
       - name: Extract the payload of the RPMs
         run: |
           docker cp ./rpms builder:/sbom-rpms
-          docker exec builder bash -c 'yum install -y -q cpio >/dev/null && mkdir -p /sbom-payload && cd /sbom-payload && for r in /sbom-rpms/*.rpm; do case "$r" in *.src.rpm) ;; *) rpm2cpio "$r" | cpio -idm --quiet ;; esac; done'
+          docker exec builder bash -c 'yum install -y -q cpio >/dev/null && mkdir -p /sbom-payload && cd /sbom-payload && for r in /sbom-rpms/*.rpm; do case "$r" in *.src.rpm) ;; *) rpm2cpio "$r" | cpio -idm --quiet ;; esac; done && chmod -R u+rwX /sbom-payload'
           docker cp builder:/sbom-payload ./sbom-payload
 
       # Syft and Trivy at a fixed version, checked with their sha256 (no install scripts)
