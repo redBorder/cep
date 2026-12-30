@@ -1,0 +1,10 @@
+version: 2
+updates:
+  # The actions of the workflows are pinned to a commit: Dependabot proposes the updates
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    target-branch: "development"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "ci"
